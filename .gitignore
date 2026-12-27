@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.python/
+*.egg-info/
+
+# uv
+# (uv.lock is intentionally NOT ignored - commit it for reproducible builds)
+
+# Generated CAD output - regenerate with `uv run fan-bracket-build`
+outputs/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
