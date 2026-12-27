@@ -83,7 +83,9 @@ lower_overlap = 10.0         # sideways only
 plate_width = lower_width + 2 * lower_overlap   # both plates
 floor_clearance = 1.0
 
-lower_hole_spacing = 145.0   # left to right
+# The upper two sit at the radiator's edge, like the bottom_case_holes above, so
+# their screws must also go in before the radiator.
+lower_hole_spacing = 125.0   # left to right
 lower_case_holes: list[Point] = [
     (centre_x + side * lower_hole_spacing / 2, y)
     for side in (-1, 1)
