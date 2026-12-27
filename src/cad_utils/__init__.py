@@ -1,8 +1,7 @@
 import os
 import tempfile
 
-from build123d import Lib3MF, export_stl
-from build123d import Compound, Part
+from build123d import Compound, Lib3MF, Part, export_stl
 
 
 def export_3mf(shape: Part | Compound, file_path: str) -> None:
