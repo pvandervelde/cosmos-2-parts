@@ -60,10 +60,9 @@ overlap_top = 2.0
 centre_x = hole_width / 2
 
 side_case_holes: list[Point] = [
-    (x, y) for x in (-4.0, hole_width + 4.0) for y in (15.0, 100.0, 185.0)
+    (x, y) for x in (-5.25, hole_width + 5.25) for y in (15.0, 100.0, 185.0)
 ]
-# These sit at the radiator's edge: their heads fit in the stand-off gap, but
-# the screws must go in before the radiator.
+# These sit at the radiator's edge.
 bottom_case_holes: list[Point] = [(x, -4.0) for x in (11.0, hole_width - 11.0)]
 upper_case_holes = side_case_holes + bottom_case_holes
 
@@ -83,8 +82,7 @@ lower_overlap = 10.0         # sideways only
 plate_width = lower_width + 2 * lower_overlap   # both plates
 floor_clearance = 1.0
 
-# The upper two sit at the radiator's edge, like the bottom_case_holes above, so
-# their screws must also go in before the radiator.
+# The upper two sit at the radiator's edge, like the bottom_case_holes above.
 lower_hole_spacing = 125.0   # left to right
 lower_case_holes: list[Point] = [
     (centre_x + side * lower_hole_spacing / 2, y)
@@ -121,6 +119,15 @@ bridge_layer = 0.2
 vent_dia = 112.0
 seam_y = -overlap            # the radiator is centred here
 seam_gap = 0.3
+
+# Heat-set inserts for the case screws: CNC Kitchen M3 x 3.0. They are pressed in
+# from the radiator side, so tightening the screws pulls them further in. The
+# bosses have to fit in the gap under the radiator.
+insert_hole_dia = 3.9
+insert_hole_min_depth = 4.0
+insert_min_wall = 1.6
+insert_boss_dia = 9.0
+insert_boss_height = 2.0
 
 # Ribs, on the radiator side. Low ones run under the radiator, tall ones beside it.
 rib_width = 2.4
@@ -238,9 +245,12 @@ def make_plate(
             draw_ribs(tall_ribs, extend=rib_width / 2)
         extrude(amount=tall_rib_height)
 
+        with BuildSketch(top), Locations(*case_holes):
+            Circle(insert_boss_dia / 2)
+        extrude(amount=insert_boss_height)
         with BuildSketch(), Locations(*case_holes):
-            Circle(screw_dia / 2)
-        extrude(amount=plate_thickness, mode=Mode.SUBTRACT)
+            Circle(insert_hole_dia / 2)
+        extrude(amount=plate_thickness + insert_boss_height, mode=Mode.SUBTRACT)
 
         with BuildSketch(), Locations(*screws):
             Circle(head_pocket_dia / 2)
@@ -351,8 +361,10 @@ def main() -> None:
     )
     if under_head < 1.5:
         raise ValueError("radiator screw pockets are too deep")
-    if head_height >= standoff_height:
-        raise ValueError("bottom case screw heads would touch the radiator")
+    if plate_thickness + insert_boss_height < insert_hole_min_depth:
+        raise ValueError("insert holes are too shallow")
+    if (insert_boss_dia - insert_hole_dia) / 2 < insert_min_wall:
+        raise ValueError("insert boss walls are too thin")
 
     upper, lower, radiator = make_upper(), make_lower(), make_radiator()
     # case holes + 4 radiator screws + 4 quarters of the vent
