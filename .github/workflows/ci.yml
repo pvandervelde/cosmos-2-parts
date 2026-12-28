@@ -40,11 +40,14 @@ jobs:
       - name: Sync environment
         run: uv sync
 
-      - name: Build bracket model
+      - name: Build radiator bracket
         run: uv run fan-bracket-build
+
+      - name: Build pump bracket
+        run: uv run pump-bracket-build
 
       - name: Upload STEP files
         uses: actions/upload-artifact@v7
         with:
-          name: fan-brackets-${{ matrix.os }}
+          name: brackets-${{ matrix.os }}
           path: outputs/*.step
