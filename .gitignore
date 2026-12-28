@@ -12,6 +12,9 @@ __pycache__/
 # Generated CAD output - regenerate with `uv run fan-bracket-build`
 outputs/
 
+# Local notes for LLM sessions
+.llm/
+
 # Editor / OS
 .vscode/
 .idea/
