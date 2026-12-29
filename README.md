@@ -36,9 +36,10 @@ scripts/dev uv run --extra fea python -m fan_bracket_cad.fea
 ```
 
 `strength` does quick hand calculations. `fea` runs a finite element analysis of
-the upper plate with [CalculiX](https://www.calculix.de), which is installed in
-the container and takes a few minutes; `--case test` takes seconds. Both use the model's dimensions, and
-list their assumptions at the top of the file.
+both plates with [CalculiX](https://www.calculix.de), which is installed in the
+container. All cases together take about 15 minutes. `--plate both` runs only
+the assembled bracket, and `--case test` takes seconds. Both scripts use the
+model's dimensions, and list their assumptions at the top of the file.
 
 ## VS Code (optional)
 

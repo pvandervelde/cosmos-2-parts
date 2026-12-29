@@ -1,9 +1,10 @@
 """
 Two-part radiator bracket for the Cooler Master Cosmos 2 case.
 
-The upper plate covers the 200 x 147 mm hole, the lower plate covers the
-200 mm fan hole beneath it. An Alphacool NexXxoS ST30 X-Flow 240 is centred on
-the seam, so each plate carries one 120 mm fan position.
+The lower plate covers the 200 mm fan hole and the bottom of the 200 x 147 mm hole
+above it, the upper plate covers the rest of that hole. An Alphacool NexXxoS ST30 X-Flow 240 is centred on
+the seam, so each plate carries one 120 mm fan position. The seam's height sets the
+height of the radiator's lower port, which has to be above the pump's outlet.
 
 Dovetails on the lower plate press into the upper plate to line the two up. The
 radiator, screwed to both, carries the load.
@@ -64,7 +65,6 @@ side_case_holes: list[Point] = [
 ]
 # These sit at the radiator's edge.
 bottom_case_holes: list[Point] = [(x, -4.0) for x in (11.0, hole_width - 11.0)]
-upper_case_holes = side_case_holes + bottom_case_holes
 
 # Connectors on the case beside the upper hole; the plate is notched around them.
 connector_dia = 8.0
@@ -77,14 +77,15 @@ connectors: list[Point] = [
 
 # ---------------- CASE: lower fan hole (measured) ----------------
 lower_width = 173.0          # centred under the upper hole
-lower_height = 190.0         # bottom edge of the upper hole to the case floor
+lower_height = 190.0         # bottom edge of the upper hole to that of the lower one
 lower_overlap = 10.0         # sideways only
 plate_width = lower_width + 2 * lower_overlap   # both plates
-floor_clearance = 1.0
+floor_clearance = 1.0        # to the bottom edge of the lower hole
+plate_above_floor = 10.0     # measured: lower plate to the case floor
 
 # The upper two sit at the radiator's edge, like the bottom_case_holes above.
 lower_hole_spacing = 125.0   # left to right
-lower_case_holes: list[Point] = [
+fan_case_holes: list[Point] = [
     (centre_x + side * lower_hole_spacing / 2, y)
     for side in (-1, 1)
     for y in (-37.5, -162.5)
@@ -98,6 +99,7 @@ fan_pitch = 120.0            # ASSUMED: centre distance of the fan positions
 plug_dia = 17.0
 plug_height = 2.0
 plug_inset = (24.5, 14.5)    # plug centre from the radiator's side and end
+port_inset = 12.5            # lower port from the radiator's end, from the test fit
 
 # ---------------- PLATES ----------------
 plate_thickness = 2.5
@@ -117,8 +119,12 @@ head_pocket_depth = head_height + 0.1
 bridge_layer = 0.2
 
 vent_dia = 112.0
-seam_y = -overlap            # the radiator is centred here
+seam_y = 30.0                # the radiator is centred here
 seam_gap = 0.3
+
+case_holes = side_case_holes + bottom_case_holes + fan_case_holes
+upper_case_holes = [p for p in case_holes if p[1] > seam_y]
+lower_case_holes = [p for p in case_holes if p[1] < seam_y]
 
 # Heat-set inserts for the case screws: CNC Kitchen M3 x 3.0. They are pressed in
 # from the radiator side, so tightening the screws pulls them further in. The
@@ -133,6 +139,7 @@ insert_boss_height = 2.0
 rib_width = 2.4
 low_rib_height = 2.0
 tall_rib_height = 6.0
+seam_rib_x = 5.0             # these touch at the seam, one on each plate
 
 # Dovetail joint, in the strips either side of the radiator
 dovetail_xs = (-10.0, hole_width + 10.0)
@@ -265,7 +272,8 @@ def make_plate(
 def make_upper() -> Part:
     fan_y = seam_y + fan_pitch / 2
     rim = vent_dia / 2 + rib_width / 2
-    side_x, y_low, y_mid, y_top = 5.0, 5.0, 142.0, 194.0
+    side_x, y_top = seam_rib_x, 194.0
+    y_low = seam_y + rib_width / 2   # draw_ribs extends it to the seam
     corner_x, corner_y = fan_screws(fan_y)[1]
     return make_plate(
         (seam_y, hole_height + overlap_top),
@@ -277,15 +285,13 @@ def make_upper() -> Part:
                 ((corner_x, corner_y), (side_x, corner_y + corner_x - side_x)),
             ]
         )
-        + [((centre_x, fan_y + rim), (centre_x, y_mid))],
+        + [((centre_x, fan_y + rim), (centre_x, y_top))],
         tall_ribs=mirrored(
             [
                 ((side_x, y_low), (side_x, y_top)),
-                ((side_x, y_mid), (centre_x, y_mid)),
                 ((side_x, y_top), (centre_x, y_top)),
             ]
-        )
-        + [((centre_x, y_mid), (centre_x, y_top))],
+        ),
         sockets=dovetails(dovetail_clearance),
         notches=connectors,
     )
@@ -294,8 +300,14 @@ def make_upper() -> Part:
 def make_lower() -> Part:
     fan_y = seam_y - fan_pitch / 2
     rim = vent_dia / 2 + rib_width / 2
-    side_x, y_high, y_low = -8.0, seam_y - 5.0, -175.0
+    side_x, y_low = -8.0, -175.0
+    y_mid = seam_y - radiator_size[1] / 2 - 5.5   # just below the radiator
+    # The side ribs meet the upper plate's at the seam, then step outwards
+    # between the frame holes.
+    y_high, step_y = seam_y - rib_width / 2, 8.0
+    step_end = step_y - (seam_rib_x - side_x)
     corner_x, corner_y = fan_screws(fan_y)[0]
+    top_x, top_y = fan_screws(fan_y)[1]
     return make_plate(
         (-lower_height + floor_clearance, seam_y - seam_gap),
         fan_y,
@@ -304,15 +316,20 @@ def make_lower() -> Part:
             [
                 ((side_x, fan_y), (centre_x - rim, fan_y)),
                 ((corner_x, corner_y), (side_x, corner_y - corner_x + side_x)),
+                ((top_x, top_y), (seam_rib_x, top_y - top_x + seam_rib_x)),
             ]
         )
-        + [((centre_x, fan_y - rim), (centre_x, y_low))],
+        + [((centre_x, fan_y - rim), (centre_x, y_mid))],
         tall_ribs=mirrored(
             [
-                ((side_x, y_low), (side_x, y_high)),
+                ((seam_rib_x, step_y), (seam_rib_x, y_high)),
+                ((side_x, step_end), (seam_rib_x, step_y)),
+                ((side_x, y_low), (side_x, step_end)),
                 ((side_x, y_low), (centre_x, y_low)),
+                ((side_x, y_mid), (centre_x, y_mid)),
             ]
-        ),
+        )
+        + [((centre_x, y_low), (centre_x, y_mid))],
         tabs=dovetails(),
     )
 
@@ -337,6 +354,17 @@ def make_radiator() -> Part:
     return bp.part
 
 
+def port_height() -> float:
+    """Height of the radiator's lower port above the case floor."""
+    port_y = seam_y - radiator_size[1] / 2 + port_inset
+    return port_y - (floor_clearance - lower_height) + plate_above_floor
+
+
+def overlap_volume(a: Part, b: Part) -> float:
+    clash = a & b
+    return sum(solid.volume for solid in clash.solids()) if clash else 0.0
+
+
 def validate(name: str, part: Part, radiator: Part, hole_count: int) -> None:
     """Measure a plate and stop before export if it is wrong."""
     size = part.bounding_box().size
@@ -344,8 +372,7 @@ def validate(name: str, part: Part, radiator: Part, hole_count: int) -> None:
     print(f"{name}: {size.X:.1f} x {size.Y:.1f} x {size.Z:.1f} mm, {holes} openings")
     if not part.is_valid or len(part.solids()) != 1:
         raise ValueError(f"{name}: not a single valid solid")
-    clash = part & radiator
-    if clash and sum(solid.volume for solid in clash.solids()) > 0.01:
+    if overlap_volume(part, radiator) > 0.01:
         raise ValueError(f"{name}: runs into the radiator or its plugs")
     if max(size.X, size.Y) > max_print_size:
         raise ValueError(f"{name}: does not fit the print bed")
@@ -370,6 +397,9 @@ def main() -> None:
     # case holes + 4 radiator screws + 4 quarters of the vent
     validate("upper", upper, radiator, len(upper_case_holes) + 8)
     validate("lower", lower, radiator, len(lower_case_holes) + 8)
+    if overlap_volume(upper, lower) > 0.01:
+        raise ValueError("the plates run into each other")
+    print(f"Lower radiator port: {port_height():.0f} mm above the case floor")
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for name, part in (("upper", upper), ("lower", lower)):

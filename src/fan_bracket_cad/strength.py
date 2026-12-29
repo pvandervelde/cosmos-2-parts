@@ -8,9 +8,12 @@ On the safe side:
 Not on the safe side, and left to the safety factors:
   - stress concentrations at holes and corners, print defects and creep
   - bending of the plate next to the frame inserts, which is not checked at all
+  - bending of the lower plate. Its top radiator screws also hang over the open
+    hole, close to the seam, so its strip is narrower than the upper plate's and
+    depends on the ribs. Only fea.py checks it
 A judgement call: the strip width, from load spreading at 45 degrees.
 
-fea.py checks the upper plate without most of these simplifications.
+fea.py checks both plates without most of these simplifications.
 """
 
 from cad_utils.strength import (
