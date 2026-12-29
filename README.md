@@ -27,6 +27,19 @@ scripts/dev uv run ruff check
 The build writes a STEP and a 3MF file for each plate to `outputs/` and shows
 the assembly in the OCP CAD Viewer, if it is running.
 
+## Tests and strength
+
+```bash
+scripts/dev uv run --extra dev --extra fea pytest
+scripts/dev uv run python -m fan_bracket_cad.strength
+scripts/dev uv run --extra fea python -m fan_bracket_cad.fea
+```
+
+`strength` does quick hand calculations. `fea` runs a finite element analysis of
+the upper plate with [CalculiX](https://www.calculix.de), which is installed in
+the container and takes a few minutes; `--case test` takes seconds. Both use the model's dimensions, and
+list their assumptions at the top of the file.
+
 ## VS Code (optional)
 
 - To view models, install the **OCP CAD Viewer** extension

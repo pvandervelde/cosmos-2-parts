@@ -13,7 +13,12 @@ fan-bracket-build = "fan_bracket_cad.bracket:main"
 
 [project.optional-dependencies]
 dev = [
+    "pytest>=8",
     "ruff>=0.6",
+]
+fea = [
+    "gmsh>=4.13",
+    "meshio>=5.3",
 ]
 
 [build-system]
