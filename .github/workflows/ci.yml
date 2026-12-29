@@ -17,6 +17,15 @@ jobs:
       - name: Run ruff
         run: uv run --locked --extra dev ruff check
 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # In the tool container, as the finite element tests need CalculiX
+      - name: Run tests
+        run: scripts/dev uv run --locked --extra dev --extra fea pytest -rs
+
   build:
     strategy:
       matrix:
