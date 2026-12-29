@@ -92,6 +92,7 @@ class Result:
     mesh: Mesh
     displacement: np.ndarray  # (3, n)
     von_mises: np.ndarray  # one mean value per element
+    forces: np.ndarray  # (3, n), on the part from its supports and loads
 
     @property
     def centres(self) -> np.ndarray:
@@ -105,6 +106,13 @@ class Result:
         if not nodes.size:
             raise ValueError("no mesh nodes in the region")
         return float(self.displacement[axis, nodes].mean())
+
+    def force(self, region: Region) -> np.ndarray:
+        """Total force on the part from the support in `region`."""
+        nodes = region(self.mesh.points)
+        if not nodes.any():
+            raise ValueError("no mesh nodes in the region")
+        return self.forces[:, nodes].sum(axis=1)
 
 
 def _nodal_forces(mesh: Mesh, region: Region, vector: Iterable[float]) -> np.ndarray:
@@ -169,7 +177,10 @@ def _run(deck: str) -> str:
         done = subprocess.run(
             ["ccx", "-i", "job"],
             cwd=folder, capture_output=True, text=True, check=False,
-            env={**os.environ, "OMP_NUM_THREADS": threads},
+            # The equation solver of CalculiX 2.20 sometimes gives wrong answers,
+            # without an error, when it uses more than one thread
+            env={**os.environ, "OMP_NUM_THREADS": threads,
+                 "CCX_NPROC_EQUATION_SOLVER": "1"},
         )
         if done.returncode or "*ERROR" in done.stdout:
             raise RuntimeError(f"CalculiX failed:\n{done.stdout[-3000:]}{done.stderr}")
@@ -209,16 +220,27 @@ def solve(
     deck.append("*CLOAD")
     deck += [f"{n + 1}, {axis + 1}, {force[n, axis]:.9g}"
              for n, axis in np.argwhere(force)]
-    deck += ["*NODE PRINT, NSET=NPART", "U", "*EL PRINT, ELSET=EPART", "S",
+    deck += ["*NODE PRINT, NSET=NPART", "U, RF", "*EL PRINT, ELSET=EPART", "S",
              "*END STEP", ""]
     text = _run("\n".join(deck))
 
     moved = _read_last(text, "displacements", 4)
+    reaction = _read_last(text, "forces", 4)
     stress = _read_last(text, "stresses", 8)
-    if len(moved) != mesh.points.shape[1] or len(stress) != 4 * len(mesh.tets):
+    count = mesh.points.shape[1]
+    if (len(moved), len(reaction), len(stress)) != (count, count, 4 * len(mesh.tets)):
         raise RuntimeError("CalculiX results are incomplete")
     displacement = np.empty(mesh.points.shape)
     displacement[:, moved[:, 0].astype(int) - 1] = moved[:, 1:].T
+    forces = np.empty(mesh.points.shape)
+    forces[:, reaction[:, 0].astype(int) - 1] = reaction[:, 1:].T
+    # Away from the supports, only the loads may act on the part
+    loose = ~held.any(axis=0)
+    if contact:
+        loose &= ~contact(mesh.points)
+    error = np.abs(forces - force.T)[:, loose].max()
+    if error > 0.01 * np.abs(force.sum(axis=0)).max():
+        raise RuntimeError(f"CalculiX gave a wrong answer: {error:.3g} N out of balance")
     xx, yy, zz, xy, xz, yz = stress[:, 2:].T
     von_mises = np.sqrt(
         ((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) / 2
@@ -226,4 +248,4 @@ def solve(
     )
     # Four stress points of equal weight in each element
     total = np.bincount(stress[:, 0].astype(int) - 1, von_mises, len(mesh.tets))
-    return Result(mesh, displacement, total / 4)
+    return Result(mesh, displacement, total / 4, forces)

@@ -52,6 +52,7 @@ def test_cantilever(mesh):
     result = bend(mesh, at(LENGTH), -FORCE)
     expected = FORCE * LENGTH**3 / (3 * EI)
     assert -result.deflection(at(LENGTH), 2) == pytest.approx(expected, rel=0.03)
+    assert result.force(at(0)) == pytest.approx([0, 0, FORCE], abs=0.01 * FORCE)
     # Stress halfway along, in the outermost elements
     c = result.centres
     outer = (abs(c[0] - LENGTH / 2) < 3) & (abs(c[2] - THICKNESS / 2) > 1.0)
