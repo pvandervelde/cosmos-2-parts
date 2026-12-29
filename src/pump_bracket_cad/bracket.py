@@ -99,10 +99,15 @@ reservoir_height = 242.0     # datasheet
 motor_height = 27.0          # datasheet, below the reservoir
 motor_dia = 62.0             # ASSUMED
 pump_gap = 2.0               # ASSUMED: plate side of the strips to the pump
+pump_bottom = 25.0           # above the case floor: room for wiring
+# The loop only drains if this is not above the radiator's lower port, which is at
+# 55 mm (measured), or 95 mm once the radiator bracket is updated
+pump_outlet_y = pump_bottom + 65.0   # measured from the lowest point of the pump
 
 # As close to the tray as the strip screws allow, to clear the radiator's fans
 pump_x = 58.0
-strip_ys = (90.0, 90.0 + strip_spacing)
+reservoir_middle = pump_bottom + motor_height + reservoir_height / 2
+strip_ys = (reservoir_middle - strip_spacing / 2, reservoir_middle + strip_spacing / 2)
 
 # ---------------- PLATES ----------------
 back_z = -5.0                # space behind the tray (measured)

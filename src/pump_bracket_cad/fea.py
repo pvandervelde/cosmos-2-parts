@@ -35,7 +35,7 @@ coolant_mass = 0.36          # data sheet: 360 ml
 bracket_mass = 0.32          # printed solid; counted as part of the pump
 mass = pump_mass + coolant_mass + bracket_mass
 pump_centre = np.array(      # ASSUMED height
-    [b.pump_x, 190.0, b.strip_z + b.pump_gap + b.pump_width / 2]
+    [b.pump_x, b.pump_bottom + 128.0, b.strip_z + b.pump_gap + b.pump_width / 2]
 )
 
 # ---------------- JOINTS ----------------
