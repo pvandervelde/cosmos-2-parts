@@ -64,6 +64,7 @@ from fan_bracket_cad.bracket import (
     side_case_holes,
     standoff_height,
 )
+from fan_bracket_cad.bracket import make_upper as make_radiator_plate
 
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
 
@@ -84,6 +85,10 @@ min_radiator_clearance = 2.5
 # Heights of the frame screws beside the radiator, which hold the links
 radiator_origin_y = radiator_bracket_bottom + lower_height - floor_clearance
 frame_screw_ys = sorted({y + radiator_origin_y for _, y in side_case_holes})
+
+# In front of the tray's back face; negative is behind it. The links reach further
+# than they fit: the radiator bracket's tall ribs are in the way at most positions.
+frame_screw_z = 18.0         # ASSUMED: measure this before printing the links
 
 # ---------------- PUMP AND RESERVOIR ----------------
 strip_spacing = 240.0        # measured, between the strips' slots
@@ -294,6 +299,17 @@ def place_link(link: Part, y: float, forward: bool) -> Part:
     return placed.translate((wall_x, y - link_width / 2, offset))
 
 
+def place_radiator_plate() -> Part:
+    """The upper radiator plate, on the front panel."""
+    z = frame_screw_z - side_case_holes[0][0]
+    panel = Plane(
+        origin=(opening_width, radiator_origin_y, z),
+        x_dir=(0, 0, 1),
+        z_dir=(-1, 0, 0),
+    )
+    return make_radiator_plate().moved(panel.location)
+
+
 def make_tray() -> Part:
     """The edge of the motherboard tray, with its rivet holes and folded edge."""
     low = (Align.MAX, Align.MIN, Align.MIN)
@@ -421,6 +437,13 @@ def main() -> None:
             if overlap_volume(placed, obstacle) > 0.01:
                 raise ValueError(f"link: runs into the {other}")
     validate("link", link, 0)
+    radiator_plate = place_radiator_plate()
+    placed_parts = {"lower plate": lower, "upper plate": upper}
+    for y in link_ys:
+        placed_parts[f"link at {y:.0f}"] = place_link(link, y, frame_screw_z > 0)
+    for name, part in placed_parts.items():
+        if overlap_volume(part, radiator_plate) > 0.01:
+            raise ValueError(f"{name}: runs into the radiator bracket")
 
     parts = {"lower": lower, "upper": upper}
     parts |= {f"{n}_template": template(p) for n, p in parts.items()}

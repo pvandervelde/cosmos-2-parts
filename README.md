@@ -40,6 +40,7 @@ files are 1 mm thick plates for checking the holes against the case.
 scripts/dev uv run --extra dev --extra fea pytest
 scripts/dev uv run python -m fan_bracket_cad.strength
 scripts/dev uv run --extra fea python -m fan_bracket_cad.fea
+scripts/dev uv run --extra fea python -m pump_bracket_cad.fea
 ```
 
 `strength` does quick hand calculations. `fea` runs a finite element analysis of
@@ -47,6 +48,10 @@ both plates with [CalculiX](https://www.calculix.de), which is installed in the
 container. All cases together take about 15 minutes. `--plate both` runs only
 the assembled bracket, and `--case test` takes seconds. Both scripts use the
 model's dimensions, and list their assumptions at the top of the file.
+
+The pump bracket's `fea` covers both plates and the links, knocked in six
+directions. Add `--case back` for one direction, or `--no-links` to leave the links
+out. It exits with an error if a safety factor is too low.
 
 ## VS Code (optional)
 
