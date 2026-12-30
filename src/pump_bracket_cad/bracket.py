@@ -167,8 +167,8 @@ link_thickness = 5.0
 link_slot_width = 4.0        # these bridge when printed, so allow some sag
 link_foot = 30.0             # along the pump plate
 link_slot_start = 12.0       # of the foot's slot, from the outside of the wall
-# The wall ends just before the radiator bracket's tall ribs
-link_wall = 29.5             # along the radiator plate
+# The wall ends 1.5 mm before the radiator bracket's tall ribs
+link_wall = 28.5             # along the radiator plate
 link_wall_slot = (19.0, 27.0)   # from the outside of the foot
 # Front panel to the insert bosses, which the wall rests on
 radiator_bracket_depth = plate_thickness + insert_boss_height
