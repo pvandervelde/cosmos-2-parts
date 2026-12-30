@@ -1,0 +1,50 @@
+name: Build CAD model
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Run ruff
+        run: uv run --locked --extra dev ruff check
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # In the tool container, as the finite element tests need CalculiX
+      - name: Run tests
+        run: scripts/dev uv run --locked --extra dev --extra fea pytest -rs
+
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Sync environment
+        run: uv sync
+
+      - name: Build bracket model
+        run: uv run fan-bracket-build
+
+      - name: Upload STEP files
+        uses: actions/upload-artifact@v7
+        with:
+          name: fan-brackets-${{ matrix.os }}
+          path: outputs/*.step

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run a command in the project's tool container, e.g. scripts/dev uv run ruff check
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+image=cosmos-2-parts
+
+# Cached after the first run; build output goes to stderr only if it fails.
+log=$(podman build -t "$image" "$root/.devcontainer" 2>&1) || { echo "$log" >&2; exit 1; }
+
+# Same path inside and outside, so paths in error messages open on the host.
+# Host networking lets show() reach the OCP CAD Viewer running in VS Code.
+# label=disable lets the container read the mount on SELinux hosts.
+# OCP_PORT: the container cannot discover the viewer port, so it is set here.
+# UV_PYTHON_*: keep Python inside the project, so .venv also works on the host
+# (VS Code needs an interpreter for the viewer and for code completion).
+# UV_CACHE_DIR: keep downloads between runs, as the container is removed each time.
+exec podman run --rm -i --network=host \
+  --security-opt label=disable --userns=keep-id:uid=1000,gid=1000 \
+  -v "$root:$root" -w "$root" \
+  -e OCP_PORT="${OCP_PORT:-3939}" \
+  -e UV_PYTHON_INSTALL_DIR="$root/.python" -e UV_PYTHON_PREFERENCE=only-managed \
+  -e UV_PYTHON=3.13 -e UV_CACHE_DIR="$root/.uv-cache" \
+  "$image" "$@"

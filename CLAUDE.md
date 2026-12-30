@@ -1,0 +1,5 @@
+- CAD is written in Python with build123d. Units are mm.
+- Show models with `from ocp_vscode import show`.
+- Measure and validate geometry before exporting STEP.
+- Run KiCad ERC/DRC after any schematic or board change.
+- Commit before editing KiCad files.
