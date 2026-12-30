@@ -13,11 +13,14 @@ that slip, and the give of the radiator bracket.
 import argparse
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 from build123d import Axis, Box, Cylinder, Part, Pos, Rot
 
-from cad_utils.fea import Region, Result, make_mesh, solve
+from cad_utils.fea import Region, Result, make_mesh, solve, write_vtu
+from cad_utils.fea_report import Arrow, View, write_report
 from cad_utils.strength import GRAVITY, shear_out
 from fan_bracket_cad.fea import EDGE, POISSON
 from fan_bracket_cad.strength import (
@@ -55,6 +58,14 @@ rivets = [(b.rivet_x, y) for y in b.rivet_ys]
 # The model is turned over, as the analysis needs the tray to be below the part
 FLIP = np.array([-1.0, 1.0, -1.0])
 
+WHAT = {
+    "down": "The case is set down hard: the pump pushes down.",
+    "up": "The case is knocked from below: the pump pushes up.",
+    "tray": "The pump is thrown sideways, towards the motherboard tray.",
+    "fans": "The pump is thrown sideways, towards the radiator and its fans.",
+    "front": "The pump is thrown out, away from the motherboard tray's back.",
+    "back": "The pump is thrown towards the cable side.",
+}
 CASES = {
     "down": (0, -1, 0),
     "up": (0, 1, 0),
@@ -145,7 +156,7 @@ def pump_shift(r: Result) -> float:
     )
 
 
-def report(name: str, r: Result, links: bool) -> bool:
+def report(name: str, r: Result, links: bool) -> tuple[bool, dict[str, str]]:
     """Print the results of a knock. False if a safety factor is too low."""
     c = FLIP[:, None] * r.centres
     ignore = np.zeros(c.shape[1], bool)
@@ -181,7 +192,67 @@ def report(name: str, r: Result, links: bool) -> bool:
         f"  at ({c[0, peak]:.0f}, {c[1, peak]:.0f}, {c[2, peak]:.1f})",
         flush=True,
     )
-    return bool(ok)
+    shift = pump_shift(r)
+    place = ", ".join(f"{v:.0f}" for v in c[:, peak])
+    return bool(ok), {
+        "Verdict": "OK" if ok else "Too weak",
+        "Stress safety factor": f"{factors[0]:.1f} (needs {sf_knock:.0f})",
+        "Highest stress": f"{stress[peak]:.1f} MPa at {place}",
+        "Insert safety factor": f"{factors[1]:.1f} (needs {sf_knock:.0f})",
+        "Highest pull on an insert": f"{pull:.0f} N",
+        "Largest movement": f"{moved:.2f} mm",
+        "Pump moves towards the fans": f"{shift:.2f} mm" if shift > 0.02 else "no",
+    }
+
+
+def arrows(r: Result, forces: np.ndarray, links: bool) -> list[Arrow]:
+    """The pump's push on each strip screw, and how the supports push back."""
+    found = [
+        Arrow(f"Pump, screw {n}", np.array([*p, b.strip_z]), force, load=True)
+        for n, (p, force) in enumerate(zip(strip_screws, forces), 1)
+    ]
+    for p in rivets:
+        found.append(
+            Arrow(
+                f"Tray insert at {p[1]:.0f} mm",
+                np.array([*p, b.back_z / 2]),
+                FLIP * r.force(flipped(insert(p))),
+            )
+        )
+    if links:
+        for y, z in frame_screws:
+            force = FLIP * r.force(flipped(frame_screw((y, z))))
+            found.append(Arrow(f"Link at {y:.0f} mm", np.array([wall_x, y, z]), force))
+    # CalculiX does not list the push of the tray's sheet, so it follows from the
+    # balance of the other forces, and its place from their moments
+    points, forces = FLIP[:, None] * r.mesh.points, FLIP[:, None] * r.forces
+    sheet = -forces.sum(axis=1)
+    moment = np.cross(points.T, forces.T).sum(axis=0)
+    x, y = moment[1] / sheet[2], -moment[0] / sheet[2]
+    if abs(sheet[2]) > 1 and not (
+        sheet[2] < 0 and b.tongue_left <= x <= 0 and b.tongue_y[0] <= y <= b.tongue_y[1]
+    ):
+        raise RuntimeError(f"the tray pushes with {sheet} N at ({x:.0f}, {y:.0f})")
+    found.append(Arrow("Tray sheet, in total", np.array([x, y, 0.0]), sheet))
+    return found
+
+
+def save(folder: Path, views: list[View], results: dict[str, Result]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, r in results.items():
+        points = FLIP[:, None] * r.mesh.points
+        turned = replace(
+            r, mesh=replace(r.mesh, points=points),
+            displacement=FLIP[:, None] * r.displacement,
+        )
+        write_vtu(folder / f"pump_bracket_{name}.vtu", turned)
+    _, _, faces = r.mesh.surface()
+    title = f"Pump bracket: {knock_g:.0f} g knock, {mass:.2f} kg"
+    write_report(
+        folder / "pump_bracket.html", title, points, r.mesh.tets, faces[:, :3], views,
+        limit=material.strength_z / sf_knock,
+    )
+    print(f"Report: {folder / 'pump_bracket.html'}")
 
 
 def main() -> int:
@@ -189,6 +260,8 @@ def main() -> int:
     parser.add_argument("--size", type=float, default=7.5, help="mesh size, mm")
     parser.add_argument("--case", choices=list(CASES), action="append")
     parser.add_argument("--no-links", action="store_true")
+    parser.add_argument("--save", action="store_true",
+                        help="write a 3D report and ParaView files to outputs/fea")
     args = parser.parse_args()
     links = not args.no_links
 
@@ -203,11 +276,14 @@ def main() -> int:
     points = np.array([(*p, b.strip_z) for p in strip_screws])
     chosen = args.case or list(CASES)
 
-    def run(name: str) -> tuple[Result, float]:
+    def shares(name: str) -> np.ndarray:
         force = np.array(CASES[name]) * mass * GRAVITY * knock_g
+        return share_load(points, force, pump_centre)
+
+    def run(name: str) -> tuple[Result, float]:
         loads = [
             (flipped(strip_boss(p)), tuple(FLIP * f))
-            for p, f in zip(strip_screws, share_load(points, force, pump_centre))
+            for p, f in zip(strip_screws, shares(name))
         ]
         start = time.time()
         result = solve(
@@ -221,12 +297,24 @@ def main() -> int:
           f"{'stress':>8}{'SF':>6}")
     print(f"{'':<7}{'mm':>8}{'mm':>8}{'N':>8}{'':>6}{'MPa':>8}")
     ok, seconds = True, 0.0
+    views, results = [], {}
     # Each case is a separate CalculiX process, so they can run side by side
     with ThreadPoolExecutor(len(chosen)) as pool:
         for name, (result, took) in zip(chosen, pool.map(run, chosen)):
-            ok &= report(name, result, links)
+            passed, summary = report(name, result, links)
+            ok &= passed
+            results[name] = result
+            views.append(
+                View(
+                    f"Towards {name}" if name not in ("up", "down") else name.title(),
+                    WHAT[name], FLIP[:, None] * result.displacement, result.von_mises,
+                    arrows(result, shares(name), links), summary,
+                )
+            )
             seconds = max(seconds, took)
     print(f"slowest case: {seconds:.0f} s")
+    if args.save:
+        save(b.OUTPUT_DIR / "fea", views, results)
     return 0 if ok else 1
 
 

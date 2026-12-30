@@ -51,7 +51,10 @@ model's dimensions, and list their assumptions at the top of the file.
 
 The pump bracket's `fea` covers both plates and the links, knocked in six
 directions. Add `--case back` for one direction, or `--no-links` to leave the links
-out. It exits with an error if a safety factor is too low.
+out. It exits with an error if a safety factor is too low. With `--save` it also
+writes `outputs/fea/pump_bracket.html`, a 3D view of the bending, stresses and forces
+to open in a browser, and a `.vtu` file for each direction for
+[ParaView](https://www.paraview.org).
 
 ## VS Code (optional)
 
