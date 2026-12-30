@@ -44,6 +44,11 @@ washer_dia = 7.0
 
 wall_x = b.opening_width - b.radiator_bracket_depth
 link_ys = (b.frame_screw_ys[0], b.frame_screw_ys[-1])
+# Where the links are clamped: to the pump plate (x, y, z) and to frame screws (y, z)
+plugs = [(b.link_slot_x, y, b.back_z - joint_gap / 2) for y in link_ys]
+plugs.append((*b.lower_link_slot, b.panel_top + joint_gap / 2))
+frame_screws = [(y, b.frame_screw_z) for y in link_ys]
+frame_screws.append((b.lower_screw_y, b.lower_screw_z))
 strip_screws = [p for y in b.strip_ys for p in b.strip_holes(y)]
 rivets = [(b.rivet_x, y) for y in b.rivet_ys]
 
@@ -69,12 +74,15 @@ def make_body(links: bool) -> Part:
         seam -= Pos(x, b.seam_y + joint_gap / 2, b.flange_screw_z) * pad
     body = lower + (upper - seam)
     if links:
-        for y in link_ys:
-            joint = Pos(b.link_slot_x, y, b.back_z - joint_gap / 2)
-            link = b.place_link(b.make_link(), y, b.frame_screw_z > 0)
-            link = Pos(0, 0, -joint_gap) * link
+        link = b.make_link()
+        links = [
+            Pos(0, 0, -joint_gap) * b.place_link(link, y, b.frame_screw_z > 0)
+            for y in link_ys
+        ]
+        links.append(Pos(0, 0, joint_gap) * b.place_lower_link(b.make_lower_link()))
+        for placed, plug in zip(links, plugs):
             # The slots cross here, so the clamped screw is a plug
-            body += link + joint * Cylinder(washer_dia / 2, 3)
+            body += placed + Pos(*plug) * Cylinder(washer_dia / 2, 3)
     if len(body.solids()) != 1:
         raise ValueError(f"the model has {len(body.solids())} separate bodies")
     return body
@@ -95,9 +103,9 @@ def insert(point: b.Point) -> Region:
     return lambda x: around(x) & (x[2] < b.back_z + insert_length + 1e-6)
 
 
-def frame_screw(y: float) -> Region:
+def frame_screw(point: b.Point) -> Region:
     return lambda x: np.isclose(x[0], wall_x, atol=1e-6) & (
-        np.hypot(x[1] - y, x[2] - b.frame_screw_z) < washer_dia / 2
+        np.hypot(x[1] - point[0], x[2] - point[1]) < washer_dia / 2
     )
 
 
@@ -149,12 +157,11 @@ def report(name: str, r: Result, links: bool) -> bool:
             np.hypot(c[0] - x, c[2] - b.flange_screw_z) < margin
         )
     if links:
-        for y in link_ys:
-            ignore |= near((b.link_slot_x, y), margin)(c) & (
-                abs(c[2] - b.back_z) < joint_gap + EDGE
-            )
+        for x, y, z in plugs:
+            ignore |= near((x, y), margin)(c) & (abs(c[2] - z) < 1.5 * joint_gap + EDGE)
+        for y, z in frame_screws:
             ignore |= (c[0] > wall_x - b.link_thickness) & (
-                np.hypot(c[1] - y, c[2] - b.frame_screw_z) < margin
+                np.hypot(c[1] - y, c[2] - z) < margin
             )
     stress = np.where(ignore, 0, r.von_mises)
     peak = int(stress.argmax())
@@ -192,7 +199,7 @@ def main() -> int:
 
     supports = [(flipped(insert(p)), (0, 1, 2)) for p in rivets]
     if links:
-        supports += [(flipped(frame_screw(y)), (0, 1, 2)) for y in link_ys]
+        supports += [(flipped(frame_screw(s)), (0, 1, 2)) for s in frame_screws]
     points = np.array([(*p, b.strip_z) for p in strip_screws])
     chosen = args.case or list(CASES)
 

@@ -4,7 +4,7 @@ Two-part bracket for the pump and reservoir in the Cooler Master Cosmos 2 case.
 It fills the 160 x 410 mm opening beside the motherboard tray and holds an
 Alphacool Eisbecher Aurora D5 250 mm by its two 120 mm fan strips. One side is
 screwed to the back of the tray, through the old rivet holes. The free side is
-steadied by two adjustable links to the radiator bracket's frame screws.
+steadied by three adjustable links to the radiator bracket's frame screws.
 
 Both plates print flat on their backs without supports. Flanges at the seam are
 bolted together with M3 x 16 screws and nuts.
@@ -50,6 +50,7 @@ from fan_bracket_cad.bracket import (
     Segment,
     bridge_layer,
     draw_ribs,
+    fan_case_holes,
     fan_hole_spacing,
     floor_clearance,
     insert_boss_height,
@@ -57,14 +58,19 @@ from fan_bracket_cad.bracket import (
     insert_hole_min_depth,
     insert_min_wall,
     lower_height,
+    make_radiator,
     max_print_size,
+    overlap_volume,
+    plate_above_floor,
     plate_thickness,
+    port_height,
     radiator_size,
     rib_width,
     side_case_holes,
     standoff_height,
 )
-from fan_bracket_cad.bracket import make_upper as make_radiator_plate
+from fan_bracket_cad.bracket import make_lower as make_lower_radiator_plate
+from fan_bracket_cad.bracket import make_upper as make_upper_radiator_plate
 
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
 
@@ -77,18 +83,19 @@ edge_height = 5.0            # the tray's edge is folded towards the front
 tray_sheet = 1.0             # ASSUMED
 
 # ---------------- RADIATOR (on the front panel, see fan_bracket_cad) ----------------
-radiator_bracket_bottom = 10.0   # measured, above the case floor
 fan_thickness = 25.0         # ASSUMED
 radiator_depth = plate_thickness + standoff_height + radiator_size[2] + fan_thickness
 min_radiator_clearance = 2.5
 
 # Heights of the frame screws beside the radiator, which hold the links
-radiator_origin_y = radiator_bracket_bottom + lower_height - floor_clearance
+radiator_origin_y = plate_above_floor + lower_height - floor_clearance
 frame_screw_ys = sorted({y + radiator_origin_y for _, y in side_case_holes})
 
-# In front of the tray's back face; negative is behind it. The links reach further
-# than they fit: the radiator bracket's tall ribs are in the way at most positions.
-frame_screw_z = 18.0         # ASSUMED: measure this before printing the links
+frame_screw_z = 13.0         # measured, in front of the tray's back face
+# The frame screw below the radiator, which holds the lower link
+lower_screw = min(fan_case_holes)
+lower_screw_y = lower_screw[1] + radiator_origin_y
+lower_screw_z = frame_screw_z + lower_screw[0] - side_case_holes[0][0]
 
 # ---------------- PUMP AND RESERVOIR ----------------
 strip_spacing = 240.0        # measured, between the strips' slots
@@ -100,8 +107,7 @@ motor_height = 27.0          # datasheet, below the reservoir
 motor_dia = 62.0             # ASSUMED
 pump_gap = 2.0               # ASSUMED: plate side of the strips to the pump
 pump_bottom = 25.0           # above the case floor: room for wiring
-# The loop only drains if this is not above the radiator's lower port, which is at
-# 55 mm (measured), or 95 mm once the radiator bracket is updated
+# The loop only drains if this is not above the radiator's lower port
 pump_outlet_y = pump_bottom + 65.0   # measured from the lowest point of the pump
 
 # As close to the tray as the strip screws allow, to clear the radiator's fans
@@ -156,14 +162,25 @@ link_slot_length = 40.0
 link_slot_ys = (222.0, 299.0, 378.0)   # one for each frame screw
 
 # ---------------- LINKS TO THE RADIATOR BRACKET ----------------
-link_width = 22.0
+link_width = 16.0
 link_thickness = 5.0
 link_slot_width = 4.0        # these bridge when printed, so allow some sag
 link_foot = 30.0             # along the pump plate
-link_wall = 36.0             # along the radiator plate
-link_slot_start = 12.0       # from the outside of the other leg
+link_slot_start = 12.0       # of the foot's slot, from the outside of the wall
+# The wall ends just before the radiator bracket's tall ribs
+link_wall = 29.5             # along the radiator plate
+link_wall_slot = (19.0, 27.0)   # from the outside of the foot
 # Front panel to the insert bosses, which the wall rests on
 radiator_bracket_depth = plate_thickness + insert_boss_height
+
+# The lower link sits on the front of the pump plate. Its wall stands clear of the
+# radiator bracket's tall ribs, and a pad reaches back to the insert boss.
+lower_link_slot = (138.0, lower_screw_y)   # in the pump plate
+lower_link_slot_length = 12.0
+lower_link_left = 130.5      # clears the right-hand rib
+lower_link_gap = 9.5         # front panel to the wall; the ribs are 8.5 high
+lower_link_pad = 6.0         # half its height, around the screw
+lower_link_slots = 8.0       # length of both slots in the link
 
 
 def strip_holes(y: float) -> list[Point]:
@@ -236,6 +253,8 @@ def make_plate(upper: bool) -> Part:
             else:
                 with Locations(cable_centre):
                     RectangleRounded(*cable_size, 6.0)
+                with Locations(lower_link_slot):
+                    SlotOverall(lower_link_slot_length, m3_hole_dia, rotation=90)
         extrude(amount=-back_z + flange_top, mode=Mode.SUBTRACT)
 
         # Strip screws. One printed layer closes each nut pocket, so it bridges
@@ -284,12 +303,47 @@ def make_link() -> Part:
         with BuildSketch(Plane.XZ), Locations(foot_slot):
             SlotOverall(foot, link_slot_width)
         extrude(amount=-t, mode=Mode.SUBTRACT)
-        wall = link_wall - 4.0 - link_slot_start
-        wall_slot = (link_slot_start + wall / 2, link_width / 2)
-        with BuildSketch(Plane.YZ), Locations(wall_slot):
-            SlotOverall(wall, link_slot_width)
+        with BuildSketch(Plane.YZ), Locations((sum(link_wall_slot) / 2, link_width / 2)):
+            SlotOverall(link_wall_slot[1] - link_wall_slot[0], link_slot_width)
         extrude(amount=t, mode=Mode.SUBTRACT)
     return bp.part
+
+
+def make_lower_link() -> Part:
+    """Link for the lower corner, also lying on its side as printed. X is as in the
+    assembly and Y is the assembly's Z.
+    """
+    t = link_thickness
+    wall = opening_width - lower_link_gap        # towards the front panel
+    pad = opening_width - radiator_bracket_depth
+    low, high = lower_screw_z - lower_link_pad, lower_screw_z + lower_link_pad
+    with BuildPart() as bp:
+        with BuildSketch() as sk:
+            with BuildLine():
+                Polyline(
+                    (lower_link_left, panel_top), (wall, panel_top), (wall, low),
+                    (pad, low), (pad, high), (wall - t, high),
+                    (wall - t, panel_top + t), (lower_link_left, panel_top + t),
+                    close=True,
+                )
+            make_face()
+            corner = (wall - t, panel_top + t)
+            fillet(sk.vertices().sort_by_distance(corner)[0], radius=2.0)
+        extrude(amount=link_width)
+        foot_slot = (lower_link_slot[0], link_width / 2)
+        with BuildSketch(Plane.XZ.offset(-panel_top)), Locations(foot_slot):
+            SlotOverall(lower_link_slots, link_slot_width)
+        extrude(amount=-t, mode=Mode.SUBTRACT)
+        wall_slot = (lower_screw_z, link_width / 2)
+        with BuildSketch(Plane.YZ.offset(wall - t)), Locations(wall_slot):
+            SlotOverall(lower_link_slots, link_slot_width)
+        extrude(amount=pad - wall + t, mode=Mode.SUBTRACT)
+    return bp.part
+
+
+def place_lower_link(link: Part) -> Part:
+    turned = link.rotate(Axis.X, 90)
+    return turned.translate((0, lower_screw_y + link_width / 2, 0))
 
 
 def place_link(link: Part, y: float, forward: bool) -> Part:
@@ -304,15 +358,30 @@ def place_link(link: Part, y: float, forward: bool) -> Part:
     return placed.translate((wall_x, y - link_width / 2, offset))
 
 
-def place_radiator_plate() -> Part:
-    """The upper radiator plate, on the front panel."""
+def place_radiator_parts() -> dict[str, Part]:
+    """The radiator, its fans and its bracket, on the front panel."""
     z = frame_screw_z - side_case_holes[0][0]
     panel = Plane(
         origin=(opening_width, radiator_origin_y, z),
         x_dir=(0, 0, 1),
         z_dir=(-1, 0, 0),
     )
-    return make_radiator_plate().moved(panel.location)
+    radiator = make_radiator()
+    box = radiator.bounding_box()
+    centre = box.center()
+    fans = Box(
+        box.size.X,
+        box.size.Y,
+        fan_thickness,
+        align=(Align.CENTER, Align.CENTER, Align.MIN),
+    ).translate((centre.X, centre.Y, box.max.Z))
+    parts = {
+        "upper radiator plate": make_upper_radiator_plate(),
+        "lower radiator plate": make_lower_radiator_plate(),
+        "radiator": radiator,
+        "fans": fans,
+    }
+    return {name: part.moved(panel.location) for name, part in parts.items()}
 
 
 def make_tray() -> Part:
@@ -351,11 +420,6 @@ def make_pump() -> Part:
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 )
     return bp.part
-
-
-def overlap_volume(a: Part, b: Part) -> float:
-    clash = a & b
-    return sum(solid.volume for solid in clash.solids()) if clash else 0.0
 
 
 def validate(
@@ -409,6 +473,16 @@ def check_radiator() -> None:
         <= link_foot - 4.0 - link_slot_width / 2
     ):
         raise ValueError("the link's foot slot misses the plate's slots")
+    reach = back_z - link_thickness
+    start, end = (reach + s for s in link_wall_slot)
+    if not start + link_slot_width / 2 <= frame_screw_z <= end - link_slot_width / 2:
+        raise ValueError("the links' wall slots miss the frame screws")
+    print(
+        f"Pump outlet {pump_outlet_y:.0f} mm and radiator port {port_height():.0f} mm "
+        "above the case floor"
+    )
+    if pump_outlet_y > port_height():
+        raise ValueError("the pump outlet is above the radiator port: no draining")
 
 
 def template(part: Part) -> Part:
@@ -429,30 +503,33 @@ def main() -> None:
     check_fasteners()
     check_radiator()
     lower, upper, link = make_plate(False), make_plate(True), make_link()
+    lower_link = make_lower_link()
     tray, pump = make_tray(), make_pump()
     obstacles = {"tray": tray, "pump": pump}
-    # rivet holes + 2 nut pockets + the cable pass-through or 3 link slots
-    validate("lower", lower, 2 + 2 + 1, {**obstacles, "upper plate": upper})
+    # rivet holes + 2 nut pockets + the cable pass-through and link slots
+    validate("lower", lower, 2 + 2 + 1 + 1, {**obstacles, "upper plate": upper})
     validate("upper", upper, 3 + 2 + 3, obstacles)
-    # One link just above the seam, to steady both plates, and one at the top
+    # One link just above the seam, one at the top and one at the free lower corner
     link_ys = (frame_screw_ys[0], frame_screw_ys[-1])
-    links = [place_link(link, y, forward=True) for y in link_ys]
-    for placed in links + [place_link(link, y, forward=False) for y in link_ys]:
-        for other, obstacle in {**obstacles, "lower": lower, "upper": upper}.items():
-            if overlap_volume(placed, obstacle) > 0.01:
-                raise ValueError(f"link: runs into the {other}")
+    links = [place_link(link, y, frame_screw_z > 0) for y in link_ys]
+    links.append(place_lower_link(lower_link))
     validate("link", link, 0)
-    radiator_plate = place_radiator_plate()
-    placed_parts = {"lower plate": lower, "upper plate": upper}
-    for y in link_ys:
-        placed_parts[f"link at {y:.0f}"] = place_link(link, y, frame_screw_z > 0)
-    for name, part in placed_parts.items():
-        if overlap_volume(part, radiator_plate) > 0.01:
-            raise ValueError(f"{name}: runs into the radiator bracket")
+    validate("lower_link", lower_link, 0)
+    radiator_parts = place_radiator_parts()
+    plates = {"lower plate": lower, "upper plate": upper}
+    for name, part in [*plates.items(), ("pump", pump)]:
+        for other, obstacle in radiator_parts.items():
+            if overlap_volume(part, obstacle) > 0.01:
+                raise ValueError(f"{name}: runs into the {other}")
+    for placed in links:
+        for other, obstacle in {**obstacles, **plates, **radiator_parts}.items():
+            if overlap_volume(placed, obstacle) > 0.01:
+                y = placed.bounding_box().center().Y
+                raise ValueError(f"link at {y:.0f}: runs into the {other}")
 
     parts = {"lower": lower, "upper": upper}
     parts |= {f"{n}_template": template(p) for n, p in parts.items()}
-    parts["link"] = link
+    parts |= {"link": link, "lower_link": lower_link}
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for name, part in parts.items():
@@ -466,8 +543,12 @@ def main() -> None:
         *links,
         tray,
         pump,
-        names=["lower", "upper", "lower link", "upper link", "tray", "pump"],
-        alphas=[1.0, 1.0, 1.0, 1.0, 0.5, 0.3],
+        *radiator_parts.values(),
+        names=[
+            "lower", "upper", "middle link", "upper link", "lower link", "tray", "pump",
+            *radiator_parts,
+        ],
+        alphas=[1.0] * 5 + [0.5, 0.3, 0.5, 0.5, 0.2, 0.2],
     )
 
 
