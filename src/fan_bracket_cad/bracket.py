@@ -139,7 +139,7 @@ insert_boss_height = 2.0
 rib_width = 2.4
 low_rib_height = 2.0
 tall_rib_height = 6.0
-seam_rib_x = 5.0             # these touch at the seam, one on each plate
+side_rib_x = 3.0             # between the frame holes; both plates' meet at the seam
 
 # Dovetail joint, in the strips either side of the radiator
 dovetail_xs = (-10.0, hole_width + 10.0)
@@ -272,7 +272,7 @@ def make_plate(
 def make_upper() -> Part:
     fan_y = seam_y + fan_pitch / 2
     rim = vent_dia / 2 + rib_width / 2
-    side_x, y_top = seam_rib_x, 194.0
+    side_x, y_top = side_rib_x, 194.0
     y_low = seam_y + rib_width / 2   # draw_ribs extends it to the seam
     corner_x, corner_y = fan_screws(fan_y)[1]
     return make_plate(
@@ -300,12 +300,9 @@ def make_upper() -> Part:
 def make_lower() -> Part:
     fan_y = seam_y - fan_pitch / 2
     rim = vent_dia / 2 + rib_width / 2
-    side_x, y_low = -8.0, -175.0
+    side_x, y_low = side_rib_x, -175.0
     y_mid = seam_y - radiator_size[1] / 2 - 5.5   # just below the radiator
-    # The side ribs meet the upper plate's at the seam, then step outwards
-    # between the frame holes.
-    y_high, step_y = seam_y - rib_width / 2, 8.0
-    step_end = step_y - (seam_rib_x - side_x)
+    y_high = seam_y - rib_width / 2   # draw_ribs extends it to the seam
     corner_x, corner_y = fan_screws(fan_y)[0]
     top_x, top_y = fan_screws(fan_y)[1]
     return make_plate(
@@ -316,15 +313,13 @@ def make_lower() -> Part:
             [
                 ((side_x, fan_y), (centre_x - rim, fan_y)),
                 ((corner_x, corner_y), (side_x, corner_y - corner_x + side_x)),
-                ((top_x, top_y), (seam_rib_x, top_y - top_x + seam_rib_x)),
+                ((top_x, top_y), (side_x, top_y - top_x + side_x)),
             ]
         )
         + [((centre_x, fan_y - rim), (centre_x, y_mid))],
         tall_ribs=mirrored(
             [
-                ((seam_rib_x, step_y), (seam_rib_x, y_high)),
-                ((side_x, step_end), (seam_rib_x, step_y)),
-                ((side_x, y_low), (side_x, step_end)),
+                ((side_x, y_low), (side_x, y_high)),
                 ((side_x, y_low), (centre_x, y_low)),
                 ((side_x, y_mid), (centre_x, y_mid)),
             ]
