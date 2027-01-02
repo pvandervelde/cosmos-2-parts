@@ -87,6 +87,18 @@ def make_mesh(part: Part, size: float, lines: tuple[Line, ...] = ()) -> Mesh:
     return Mesh(data.points[used].T, tets.reshape(-1, 10))
 
 
+def write_vtu(path: Path, result: "Result") -> None:
+    """Save the results for ParaView and other viewers."""
+    mesh = result.mesh
+    meshio.write_points_cells(
+        path,
+        mesh.points.T,
+        [("tetra10", mesh.tets)],
+        point_data={"displacement_mm": result.displacement.T},
+        cell_data={"von_mises_MPa": [result.von_mises]},
+    )
+
+
 @dataclass
 class Result:
     mesh: Mesh

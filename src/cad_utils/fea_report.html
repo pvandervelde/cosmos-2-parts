@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strength report</title>
+<style>
+:root { color-scheme: light; --ink: #191919; --soft: #666666; --line: #e7e7e7; --accent: #257de0; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 system-ui, sans-serif; color: var(--ink); background: #f9f9f9; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: 100vh; }
+#stage { position: relative; background: #ffffff; min-height: 420px; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#marks { pointer-events: none; }
+#view { cursor: grab; touch-action: none; }
+aside { overflow: auto; padding: 20px; border-left: 1px solid var(--line); }
+h1 { font-size: 20px; margin: 0 0 12px; } h2 { font-size: 15px; margin: 22px 0 6px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; padding: 5px 11px; border: 1px solid #c2c2c2; border-radius: 6px; background: #ffffff; color: var(--ink); cursor: pointer; }
+button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+label { display: block; margin: 8px 0; } input[type=range] { width: 100%; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+td, th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+td:first-child, th:first-child { text-align: left; } th { color: var(--soft); font-size: 13px; }
+tr.sum td { font-weight: 600; }
+p { margin: 8px 0; } .soft { color: var(--soft); font-size: 13px; }
+#bar { height: 12px; border-radius: 3px; display: flex; overflow: hidden; }
+#ramp { flex: 1; background: linear-gradient(90deg, #cce3fd, #84b9f3, #338ced, #1b64be, #0e3d7e); }
+#over { width: 70px; background: #dc3c3d; }
+#ticks { position: relative; height: 20px; margin-right: 70px; font-size: 13px; color: var(--soft); }
+#ticks span { position: absolute; } #half, #limit { transform: translateX(-50%); } #half { left: 50%; } #limit { left: 100%; } #high { left: calc(100% + 16px); white-space: nowrap; }
+#tip { position: absolute; display: none; pointer-events: none; padding: 6px 9px; border-radius: 6px; background: #191919; color: #ffffff; font-size: 13px; white-space: pre; }
+@media (max-width: 860px) { main { display: block; height: auto; } #stage { height: 65vh; } aside { border: 0; } }
+</style>
+</head>
+<body>
+<main>
+<div id="stage"><canvas id="view"></canvas><canvas id="marks"></canvas><div id="tip"></div></div>
+<aside>
+<h1 id="title"></h1>
+<div class="row" id="cases" role="group" aria-label="Load case"></div>
+<p id="note"></p>
+<table id="results"></table>
+<h2>Bending, exaggerated <span id="times"></span></h2>
+<input type="range" id="scale" min="0" max="60" step="1" aria-label="Exaggeration">
+<div class="row">
+<button id="play" aria-pressed="false">Animate</button>
+<button id="forces" aria-pressed="true">Forces</button>
+<button id="ghost" aria-pressed="true">Unloaded outline</button>
+</div>
+<h2>View from</h2>
+<div class="row" id="angles"></div>
+<p class="soft">Drag to turn, scroll to zoom, right-drag to move. Point at the part for its values.</p>
+<h2>Stress, MPa</h2>
+<div id="bar"><div id="ramp"></div><div id="over"></div></div>
+<div id="ticks"><span>0</span><span id="half"></span><span id="limit"></span><span id="high">too high</span></div>
+<p class="soft">Values right beside held screws depend on how the model holds them, so the results above leave those out. Colours are averaged between neighbouring elements, so they show slightly lower peaks.</p>
+<h2>Forces on the part, N</h2>
+<table id="table"></table>
+<p class="soft">Orange is the load and green the supports. All rows must cancel out.</p>
+</aside>
+</main>
+<script>
+"use strict";
+const DATA = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const unpack = (text, Kind) => new Kind(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer);
+const P = unpack(DATA.points, Float32Array), F = unpack(DATA.faces, Uint32Array), E = unpack(DATA.edges, Uint32Array);
+const cases = DATA.cases.map(c => ({...c, move: unpack(c.move, Float32Array), stress: unpack(c.stress, Float32Array)}));
+const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+P.forEach((v, i) => { lo[i % 3] = Math.min(lo[i % 3], v); hi[i % 3] = Math.max(hi[i % 3], v); });
+const middle = lo.map((v, i) => (v + hi[i]) / 2), radius = Math.hypot(...lo.map((v, i) => hi[i] - v)) / 2;
+const ANGLES = {"Front": [0, 0], "Front right": [0.6, 0.3], "Back": [Math.PI, 0], "Back left": [Math.PI + 0.6, 0.3], "Right": [Math.PI / 2, 0], "Top": [0, Math.PI / 2 - 0.001]};
+let now = 0, yaw = 0.6, pitch = 0.3, zoom = 1, pan = [0, 0], scale = 20, phase = 1, playing = false, queued = false;
+const on = {forces: true, ghost: true};
+
+const view = $("view"), marks = $("marks"), gl = view.getContext("webgl2", {antialias: true, preserveDrawingBuffer: true});
+if (!gl) $("note").textContent = "This browser cannot show 3D graphics (WebGL 2).";
+const shader = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s); return s; };
+const program = gl.createProgram();
+gl.attachShader(program, shader(gl.VERTEX_SHADER, `#version 300 es
+in vec3 p; in vec3 d; in float s; uniform mat3 turn; uniform vec3 middle; uniform vec2 size, pan; uniform float scale, depth, nudge;
+out float stress; out vec3 at;
+void main() { vec3 q = turn * (p + d * scale - middle); at = q; stress = s;
+  gl_Position = vec4((q.xy + pan) / size, -q.z / depth - nudge, 1.); }`));
+gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; in float stress; in vec3 at; uniform float limit; uniform vec4 flat_colour; out vec4 colour;
+const vec3 ramp[5] = vec3[5](vec3(.8,.89,.992), vec3(.518,.725,.953), vec3(.2,.549,.929), vec3(.106,.392,.745), vec3(.055,.239,.494));
+void main() { if (flat_colour.a > 0.) { colour = flat_colour; return; }
+  float t = clamp(stress / limit, 0., 1.) * 4.; int i = min(int(t), 3); vec3 c = mix(ramp[i], ramp[i + 1], t - float(i));
+  if (stress > limit) c = vec3(.863,.235,.239);
+  vec3 n = normalize(cross(dFdx(at), dFdy(at))); colour = vec4(c * (.72 + .28 * abs(dot(n, normalize(vec3(.3,.5,1.))))), 1.); }`));
+gl.linkProgram(program); gl.useProgram(program);
+const U = {}; ["turn", "middle", "size", "pan", "scale", "depth", "nudge", "limit", "flat_colour"].forEach(n => U[n] = gl.getUniformLocation(program, n));
+const buffer = (kind, values) => { const b = gl.createBuffer(); gl.bindBuffer(kind, b); gl.bufferData(kind, values, gl.STATIC_DRAW); return b; };
+const attribute = (name, b, size) => { const a = gl.getAttribLocation(program, name); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, size, gl.FLOAT, false, 0, 0); };
+attribute("p", buffer(gl.ARRAY_BUFFER, P), 3);
+cases.forEach(c => { c.moveBuffer = buffer(gl.ARRAY_BUFFER, c.move); c.stressBuffer = buffer(gl.ARRAY_BUFFER, c.stress); });
+const faceBuffer = buffer(gl.ELEMENT_ARRAY_BUFFER, F), edgeBuffer = buffer(gl.ELEMENT_ARRAY_BUFFER, E);
+
+// Rows of the rotation: right, up and towards the viewer
+const rows = () => { const [a, b, c, d] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+  return [[a, 0, -b], [-b * d, c, -a * d], [b * c, d, a * c]]; };
+const extent = () => { const h = radius * 1.12 / zoom, r = view.clientWidth / view.clientHeight; return r > 1 ? [h * r, h] : [h, h / r]; };
+const turnPoint = (R, q) => R.map(r => r[0] * (q[0] - middle[0]) + r[1] * (q[1] - middle[1]) + r[2] * (q[2] - middle[2]));
+const bend = () => scale * phase;
+
+function draw() {
+  queued = false;
+  const ratio = devicePixelRatio || 1, w = view.clientWidth, h = view.clientHeight;
+  for (const c of [view, marks]) if (c.width !== Math.round(w * ratio) || c.height !== Math.round(h * ratio)) { c.width = Math.round(w * ratio); c.height = Math.round(h * ratio); }
+  const R = rows(), size = extent(), c = cases[now];
+  gl.viewport(0, 0, view.width, view.height); gl.clearColor(1, 1, 1, 1); gl.enable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix3fv(U.turn, true, R.flat()); gl.uniform3fv(U.middle, middle); gl.uniform2fv(U.size, size); gl.uniform2fv(U.pan, pan);
+  gl.uniform1f(U.depth, radius * 3); gl.uniform1f(U.limit, DATA.limit);
+  attribute("d", c.moveBuffer, 3); attribute("s", c.stressBuffer, 1);
+  const paint = (mode, index, count, colour, amount, nudge) => { gl.uniform4fv(U.flat_colour, colour); gl.uniform1f(U.scale, amount); gl.uniform1f(U.nudge, nudge);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, index); gl.drawElements(mode, count, gl.UNSIGNED_INT, 0); };
+  paint(gl.TRIANGLES, faceBuffer, F.length, [0, 0, 0, 0], bend(), 0);
+  paint(gl.LINES, edgeBuffer, E.length, [.1, .1, .1, 1], bend(), .0012);
+  if (on.ghost) paint(gl.LINES, edgeBuffer, E.length, [.68, .68, .68, 1], 0, 0);
+  drawForces(R, size, w, h, ratio);
+  $("times").textContent = "×" + scale;
+}
+function drawForces(R, size, w, h, ratio) {
+  const g = marks.getContext("2d"); g.setTransform(ratio, 0, 0, ratio, 0, 0); g.drawImage(view, 0, 0, w, h);  // some browsers lose the 3D layer itself
+  if (!on.forces) return;
+  const most = Math.max(...cases[now].arrows.map(a => Math.hypot(...a.force))), taken = [];
+  g.font = "600 13px system-ui, sans-serif"; g.lineWidth = 3; g.lineJoin = "round";
+  for (const a of [...cases[now].arrows].sort((x, y) => Math.hypot(...y.force) - Math.hypot(...x.force))) {
+    const total = Math.hypot(...a.force); if (total < 1) continue;
+    const reach = radius * (.05 + .25 * total / most), tip = a.at.map((v, i) => v + a.force[i] / total * reach);
+    const [p, q] = [a.at, tip].map(v => { const t = turnPoint(R, v); return [(t[0] + pan[0]) / size[0] * w / 2 + w / 2, h / 2 - (t[1] + pan[1]) / size[1] * h / 2]; });
+    const angle = Math.atan2(q[1] - p[1], q[0] - p[0]), long = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    g.strokeStyle = g.fillStyle = a.load ? "#f47230" : "#008a17";
+    g.beginPath(); g.arc(p[0], p[1], 4, 0, 7); g.fill();
+    if (long > 6) { g.beginPath(); g.moveTo(...p); g.lineTo(q[0] - 6 * Math.cos(angle), q[1] - 6 * Math.sin(angle)); g.stroke();
+      g.beginPath(); g.moveTo(...q); for (const s of [.45, -.45]) g.lineTo(q[0] - 12 * Math.cos(angle + s), q[1] - 12 * Math.sin(angle + s)); g.fill(); }
+    const text = total.toFixed(0) + " N", wide = g.measureText(text).width;
+    let x = q[0] + 8 * Math.cos(angle) - (Math.cos(angle) < -.3 ? wide : 0), y = q[1] + 14 * Math.sin(angle) + 5;
+    for (let n = 0; n < 12 && taken.some(t => Math.abs(t[0] - x) < wide + 6 && Math.abs(t[1] - y) < 16); n++) y += 16;
+    taken.push([x, y]); g.strokeStyle = "#ffffff"; g.lineWidth = 4; g.strokeText(text, x, y); g.fillStyle = "#191919"; g.fillText(text, x, y); g.lineWidth = 3;
+  }
+}
+const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
+function table(target, head, body) {
+  target.replaceChildren(...[head, ...body].filter(Boolean).map((cells, n) => { const row = document.createElement("tr");
+    if (cells[0] === "Left over") row.className = "sum";
+    row.append(...cells.map(v => { const cell = document.createElement(head && !n ? "th" : "td"); cell.textContent = v; return cell; })); return row; }));
+}
+const rounded = v => { const t = v.toFixed(0); return t === "-0" ? "0" : t; };
+function choose(n) {
+  now = n; const c = cases[n];
+  [...$("cases").children].forEach((b, i) => b.setAttribute("aria-pressed", i === n));
+  $("note").textContent = c.note; table($("results"), null, Object.entries(c.results));
+  const sum = [0, 1, 2].map(i => c.arrows.reduce((t, a) => t + a.force[i], 0));
+  table($("table"), ["", "right", "up", "front"], [...c.arrows.map(a => [a.name, ...a.force.map(rounded)]), ["Left over", ...sum.map(rounded)]]);
+  redraw();
+}
+document.title = $("title").textContent = DATA.title;
+$("limit").textContent = DATA.limit.toFixed(1); $("half").textContent = (DATA.limit / 2).toFixed(1);
+cases.forEach((c, i) => { const b = document.createElement("button"); b.textContent = c.name; b.onclick = () => choose(i); $("cases").append(b); });
+Object.entries(ANGLES).forEach(([name, [y, p]]) => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => { yaw = y; pitch = p; zoom = 1; pan = [0, 0]; redraw(); }; $("angles").append(b); });
+$("scale").value = scale; $("scale").oninput = e => { scale = +e.target.value; redraw(); };
+for (const id of ["forces", "ghost"]) $(id).onclick = () => { on[id] = !on[id]; $(id).setAttribute("aria-pressed", on[id]); redraw(); };
+$("play").onclick = () => { playing = !playing; $("play").setAttribute("aria-pressed", playing); const start = performance.now();
+  const step = t => { phase = playing ? (1 - Math.cos((t - start) / 500)) / 2 : 1; draw(); if (playing) requestAnimationFrame(step); }; requestAnimationFrame(step); };
+
+function pick(x, y) {
+  const R = rows(), size = extent(), w = view.clientWidth, h = view.clientHeight, m = cases[now].move, k = bend();
+  const X = (x / w * 2 - 1) * size[0] - pan[0], Y = (1 - y / h * 2) * size[1] - pan[1]; let best = null;
+  const n = P.length / 3, T = new Float32Array(P.length);
+  for (let i = 0; i < n; i++) { const t = turnPoint(R, [0, 1, 2].map(j => P[3 * i + j] + k * m[3 * i + j])); T.set(t, 3 * i); }
+  for (let i = 0; i < F.length; i += 3) { const [a, b, c] = [3 * F[i], 3 * F[i + 1], 3 * F[i + 2]];
+    const area = (T[b] - T[a]) * (T[c + 1] - T[a + 1]) - (T[c] - T[a]) * (T[b + 1] - T[a + 1]); if (Math.abs(area) < 1e-9) continue;
+    const v = ((X - T[a]) * (T[c + 1] - T[a + 1]) - (T[c] - T[a]) * (Y - T[a + 1])) / area, u = ((T[b] - T[a]) * (Y - T[a + 1]) - (X - T[a]) * (T[b + 1] - T[a + 1])) / area;
+    if (v < 0 || u < 0 || u + v > 1) continue; const z = (1 - u - v) * T[a + 2] + v * T[b + 2] + u * T[c + 2]; if (!best || z > best.z) best = {z, f: [F[i], F[i + 1], F[i + 2]], s: [1 - u - v, v, u]}; }
+  return best;
+}
+let drag = null;
+view.oncontextmenu = e => e.preventDefault();
+view.onpointerdown = e => { drag = [e.clientX, e.clientY, e.button === 2 || e.shiftKey]; view.setPointerCapture(e.pointerId); $("tip").style.display = "none"; };
+view.onpointerup = () => drag = null; view.onpointerleave = () => $("tip").style.display = "none";
+view.onpointermove = e => {
+  if (drag) { const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag[0] = e.clientX; drag[1] = e.clientY;
+    if (drag[2]) { const s = extent(); pan[0] += 2 * dx * s[0] / view.clientWidth; pan[1] -= 2 * dy * s[1] / view.clientHeight; }
+    else { yaw -= dx * .008; pitch = Math.max(-1.57, Math.min(1.57, pitch + dy * .008)); } redraw(); return; }
+  if (playing) return;
+  const box = view.getBoundingClientRect(), hit = pick(e.clientX - box.left, e.clientY - box.top), tip = $("tip");
+  if (!hit) { tip.style.display = "none"; return; }
+  const c = cases[now], mix = f => hit.f.reduce((t, i, j) => t + hit.s[j] * f(i), 0), at = [0, 1, 2].map(j => mix(i => P[3 * i + j])), moved = [0, 1, 2].map(j => mix(i => c.move[3 * i + j]));
+  tip.textContent = `${mix(i => c.stress[i]).toFixed(1)} MPa\nmoves ${Math.hypot(...moved).toFixed(2)} mm\nat ${at.map(v => v.toFixed(0)).join(", ")}`;
+  tip.style.display = "block"; tip.style.left = Math.min(e.clientX - box.left + 14, box.width - 130) + "px"; tip.style.top = Math.max(0, e.clientY - box.top - 60) + "px";
+};
+view.addEventListener("wheel", e => { e.preventDefault(); zoom = Math.max(.5, Math.min(20, zoom * Math.exp(-e.deltaY * .001))); redraw(); }, {passive: false});
+new ResizeObserver(redraw).observe($("stage"));
+const wanted = new URLSearchParams(location.hash.slice(1));
+if (wanted.has("view")) [yaw, pitch] = ANGLES[wanted.get("view")] || [yaw, pitch];
+choose(Math.max(0, cases.findIndex(c => c.name === wanted.get("case"))));
+draw();
+</script>
+</body>
+</html>
