@@ -2,7 +2,7 @@
 
 Run with: scripts/dev uv run --extra fea python -m pump_bracket_cad.fea
 
-The plates and links are one body, joined only around the screws; the rest of
+The plates, bars and links are one body, joined only around the screws; the rest of
 each joint is an open gap. The inserts and the links' outer ends are held, and
 the strip behind the tray rests against it. The pump is a rigid mass on the four
 strip screws. Material, knock and safety factors are those of the radiator
@@ -32,18 +32,20 @@ from fan_bracket_cad.strength import (
 )
 from pump_bracket_cad import bracket as b
 
-# ---------------- LOAD ----------------
-pump_mass = 1.08             # kg, weighed
-coolant_mass = 0.36          # data sheet: 360 ml
-bracket_mass = 0.32          # printed solid; counted as part of the pump
-mass = pump_mass + coolant_mass + bracket_mass
-pump_centre = np.array(      # ASSUMED height
-    [b.pump_x, b.pump_bottom + 128.0, b.strip_z + b.pump_gap + b.pump_width / 2]
-)
-
 # ---------------- JOINTS ----------------
 joint_gap = 0.5
 washer_dia = 7.0
+strip_area_dia = 12.0        # of the bar, pressed on by the strip at each screw
+strip_z = b.strip_z + joint_gap      # the bars are lifted off the plates by the gap
+
+# ---------------- LOAD ----------------
+pump_mass = 1.08             # kg, weighed
+coolant_mass = 0.36          # data sheet: 360 ml
+bracket_mass = 0.37          # printed solid, with the bars; counted as part of the pump
+mass = pump_mass + coolant_mass + bracket_mass
+pump_centre = np.array(      # ASSUMED height
+    [b.pump_x, b.pump_bottom + 128.0, strip_z + b.pump_gap + b.pump_width / 2]
+)
 
 wall_x = b.opening_width - b.radiator_bracket_depth
 link_ys = (b.frame_screw_ys[0], b.frame_screw_ys[-1])
@@ -52,6 +54,7 @@ plugs = [(b.link_slot_x, y, b.back_z - joint_gap / 2) for y in link_ys]
 plugs.append((*b.lower_link_slot, b.panel_top + joint_gap / 2))
 frame_screws = [(y, b.frame_screw_z) for y in link_ys]
 frame_screws.append((b.lower_screw_y, b.lower_screw_z))
+mounts = [p for y in b.strip_ys for p in b.mount_holes(y)]
 strip_screws = [p for y in b.strip_ys for p in b.strip_holes(y)]
 rivets = [(b.rivet_x, y) for y in b.rivet_ys]
 
@@ -84,6 +87,16 @@ def make_body(links: bool) -> Part:
         pad = Rot(90, 0, 0) * Cylinder(washer_dia / 2, 2)
         seam -= Pos(x, b.seam_y + joint_gap / 2, b.flange_screw_z) * pad
     body = lower + (upper - seam)
+    bar = b.make_bar()
+    for y in b.strip_ys:
+        body += Pos(0, 0, joint_gap) * b.place_bar(bar, y)
+    for p in mounts:
+        # The clamped screw is a plug, from the head's pocket to the nut's
+        low, high = b.back_z + b.m4_head_depth, strip_z - b.bar_nut_depth
+        body += Pos(*p, (low + high) / 2) * Cylinder(b.m4_hole_dia / 2, high - low)
+        pad = Pos(*p, b.mount_z + joint_gap / 2) * Cylinder(washer_dia / 2, joint_gap)
+        # The left-hand mounts are cut off beside the tray's folded edge
+        body += pad - Pos(b.boss_left - 50, p[1], b.mount_z) * Box(100, 50, 50)
     if links:
         link = b.make_link()
         links = [
@@ -104,8 +117,8 @@ def near(point: b.Point, radius: float) -> Region:
 
 
 def strip_boss(point: b.Point) -> Region:
-    around = near(point, b.strip_boss_dia / 2 + 0.01)
-    return lambda x: np.isclose(x[2], b.strip_z, atol=1e-6) & around(x)
+    around = near(point, strip_area_dia / 2)
+    return lambda x: np.isclose(x[2], strip_z, atol=1e-6) & around(x)
 
 
 def insert(point: b.Point) -> Region:
@@ -143,12 +156,12 @@ def pump_shift(r: Result) -> float:
     rows, moves = [], []
     for p in strip_screws:
         boss = flipped(strip_boss(p))
-        x, y, z = *p, b.strip_z
+        x, y, z = *p, strip_z
         rows += [[1, 0, 0, 0, z, -y], [0, 1, 0, -z, 0, x], [0, 0, 1, y, -x, 0]]
         moves += [FLIP[axis] * r.deflection(boss, axis) for axis in range(3)]
     motion = np.linalg.lstsq(np.array(rows, float), np.array(moves), rcond=None)[0]
     middle = sum(b.strip_ys) / 2
-    z = b.strip_z + b.pump_gap
+    z = strip_z + b.pump_gap
     return max(
         (motion[:3] + np.cross(motion[3:], [b.pump_x + b.pump_width / 2, y, h]))[0]
         for y in (middle - b.reservoir_height / 2, middle + b.reservoir_height / 2)
@@ -163,6 +176,10 @@ def report(name: str, r: Result, links: bool) -> tuple[bool, dict[str, str]]:
     for p in rivets:
         ignore |= near(p, b.insert_hole_dia / 2 + EDGE)(c)
     margin = washer_dia / 2 + EDGE
+    for p in mounts:
+        ignore |= near(p, margin)(c) & (
+            abs(c[2] - b.mount_z - joint_gap / 2) < joint_gap + EDGE
+        )
     for x in b.flange_screw_xs:
         ignore |= (abs(c[1] - b.seam_y) < joint_gap + EDGE) & (
             np.hypot(c[0] - x, c[2] - b.flange_screw_z) < margin
@@ -208,7 +225,7 @@ def report(name: str, r: Result, links: bool) -> tuple[bool, dict[str, str]]:
 def arrows(r: Result, forces: np.ndarray, links: bool) -> list[Arrow]:
     """The pump's push on each strip screw, and how the supports push back."""
     found = [
-        Arrow(f"Pump, screw {n}", np.array([*p, b.strip_z]), force, load=True)
+        Arrow(f"Pump, screw {n}", np.array([*p, strip_z]), force, load=True)
         for n, (p, force) in enumerate(zip(strip_screws, forces), 1)
     ]
     for p in rivets:
@@ -273,7 +290,7 @@ def main() -> int:
     supports = [(flipped(insert(p)), (0, 1, 2)) for p in rivets]
     if links:
         supports += [(flipped(frame_screw(s)), (0, 1, 2)) for s in frame_screws]
-    points = np.array([(*p, b.strip_z) for p in strip_screws])
+    points = np.array([(*p, strip_z) for p in strip_screws])
     chosen = args.case or list(CASES)
 
     def shares(name: str) -> np.ndarray:

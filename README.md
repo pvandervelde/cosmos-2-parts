@@ -7,7 +7,8 @@ the Cooler Master Cosmos 2 case:
   240 mm radiator (Alphacool NexXxoS ST30 X-Flow).
 - **Pump bracket** (`src/pump_bracket_cad/bracket.py`): two plates that hold a pump
   and reservoir (Alphacool Eisbecher Aurora D5 250 mm) beside the motherboard
-  tray, and links that tie them to the radiator bracket.
+  tray, two bars that carry the pump clear of the radiator fans, and links that tie
+  the plates to the radiator bracket.
 
 The dimensions are at the top of each file. Check the ones marked `ASSUMED`
 before printing.
@@ -49,7 +50,7 @@ container. All cases together take about 15 minutes. `--plate both` runs only
 the assembled bracket, and `--case test` takes seconds. Both scripts use the
 model's dimensions, and list their assumptions at the top of the file.
 
-The pump bracket's `fea` covers both plates and the links, knocked in six
+The pump bracket's `fea` covers the plates, bars and links, knocked in six
 directions. Add `--case back` for one direction, or `--no-links` to leave the links
 out. It exits with an error if a safety factor is too low. With `--save` it also
 writes `outputs/fea/pump_bracket.html`, a 3D view of the bending, stresses and forces

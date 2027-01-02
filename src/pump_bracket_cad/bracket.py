@@ -4,7 +4,9 @@ Two-part bracket for the pump and reservoir in the Cooler Master Cosmos 2 case.
 It fills the 160 x 410 mm opening beside the motherboard tray and holds an
 Alphacool Eisbecher Aurora D5 250 mm by its two 120 mm fan strips. One side is
 screwed to the back of the tray, through the old rivet holes. The free side is
-steadied by three adjustable links to the radiator bracket's frame screws.
+steadied by three adjustable links to the radiator bracket's frame screws. Two bars
+between the plates and the strips carry the pump past the tray's folded edge, away
+from the radiator's fans.
 
 Both plates print flat on their backs without supports. Flanges at the seam are
 bolted together with M3 x 16 screws and nuts.
@@ -83,9 +85,10 @@ edge_height = 5.0            # the tray's edge is folded towards the front
 tray_sheet = 1.0             # ASSUMED
 
 # ---------------- RADIATOR (on the front panel, see fan_bracket_cad) ----------------
-fan_thickness = 25.0         # ASSUMED
+fan_thickness = 25.0         # measured, on the side facing the pump
 radiator_depth = plate_thickness + standoff_height + radiator_size[2] + fan_thickness
-min_radiator_clearance = 2.5
+min_radiator_clearance = 10.0
+min_screw_access = 20.0      # fans to the strip screws: room for a screwdriver
 
 # Heights of the frame screws beside the radiator, which hold the links
 radiator_origin_y = plate_above_floor + lower_height - floor_clearance
@@ -110,8 +113,12 @@ pump_bottom = 25.0           # above the case floor: room for wiring
 # The loop only drains if this is not above the radiator's lower port
 pump_outlet_y = pump_bottom + 65.0   # measured from the lowest point of the pump
 
-# As close to the tray as the strip screws allow, to clear the radiator's fans
-pump_x = 58.0
+# The plates' mounts are as close to the tray as its folded edge allows. The bars
+# carry the pump further, so a screwdriver reaches the strips' screws beside the
+# radiator's fans. Up to 70 is possible; the rest is for cables to the motherboard.
+mount_x = 58.0
+pump_shift = 35.0            # towards the tray
+pump_x = mount_x - pump_shift
 reservoir_middle = pump_bottom + motor_height + reservoir_height / 2
 strip_ys = (reservoir_middle - strip_spacing / 2, reservoir_middle + strip_spacing / 2)
 
@@ -133,17 +140,30 @@ tongue_y = (38.0, 398.0)
 # Everything in front of the panel stays clear of the tray's folded edge
 front_left = 4.0
 boss_left = 2.0              # the strip mounts are cut off here
-rib_top = 4.0
+rib_top = 5.5                # just below the bars
 side_rib_xs = (front_left + rib_width / 2, 128.0)
 
-# Strip mounts: M4 x 12 screws from the front, nuts in pockets at the back
-strip_z = 6.0                # clears the tray's folded edge
+# Mounts for the bars: M4 x 16 screws from the back, where the radiator is not in
+# the way, with sunk heads and with nuts in pockets at the front of the bar
+mount_z = 6.0                # clears the tray's folded edge
 strip_boss_dia = 12.0
 m4_hole_dia = 4.4
 m4_nut_width = 7.2           # across flats, 7.0 plus clearance
 m4_nut_height = 3.2
-m4_length = 12.0
-m4_pocket_depth = 5.0
+m4_head_dia = 8.0            # of the pocket
+m4_head_depth = 5.0
+mount_screw_length = 16.0
+
+# Bars that carry the pump's strips, one at each. The strips' M4 x 12 screws go in
+# from the front, with nuts in pockets at the back of the bar.
+bar_width = 16.0
+bar_thickness = 10.5
+bar_pocket_depth = 4.5
+bar_nut_depth = 5.0          # mount screws' nuts, below the strips
+strip_screw_length = 12.0
+strip_z = mount_z + bar_thickness    # back of the strips
+
+tray_screw_head = (6.0, 3.0)         # diameter and height
 
 # Seam flanges
 flange_thickness = 5.0       # each
@@ -154,7 +174,9 @@ m3_hole_dia = 3.4
 
 # Pass-through for the pump and LED cables, below the pump
 cable_size = (60.0, 28.0)
-cable_centre = (pump_x, 28.0)
+cable_centre = (mount_x, 28.0)
+# Channel from there to the back of the tray, below the strip that fills that space
+cable_channel_y = (14.0, 32.0)
 
 # Slots for the links, on the flat edge beside the right-hand rib
 link_slot_x = 139.0
@@ -183,9 +205,13 @@ lower_link_pad = 6.0         # half its height, around the screw
 lower_link_slots = 8.0       # length of both slots in the link
 
 
-def strip_holes(y: float) -> list[Point]:
+def mount_holes(y: float) -> list[Point]:
     r = fan_hole_spacing / 2
-    return [(pump_x - r, y), (pump_x + r, y)]
+    return [(mount_x - r, y), (mount_x + r, y)]
+
+
+def strip_holes(y: float) -> list[Point]:
+    return [(x - pump_shift, y) for x, y in mount_holes(y)]
 
 
 def make_plate(upper: bool) -> Part:
@@ -226,14 +252,14 @@ def make_plate(upper: bool) -> Part:
         with BuildSketch(back):
             draw_ribs(ribs)
         extrude(amount=rib_top - back_z)
-        with BuildSketch(back), Locations(*strip_holes(strip_y)):
+        with BuildSketch(back), Locations(*mount_holes(strip_y)):
             Circle(strip_boss_dia / 2)
-        extrude(amount=strip_z - back_z)
+        extrude(amount=mount_z - back_z)
         with Locations((boss_left, strip_y, 0)):     # room for the folded edge
             Box(
                 strip_boss_dia,
                 strip_boss_dia,
-                strip_z,
+                mount_z,
                 align=(Align.MAX, Align.CENTER, Align.MIN),
                 mode=Mode.SUBTRACT,
             )
@@ -253,19 +279,22 @@ def make_plate(upper: bool) -> Part:
             else:
                 with Locations(cable_centre):
                     RectangleRounded(*cable_size, 6.0)
+                y_low, y_high = cable_channel_y
+                with Locations((cable_centre[0] / 2, (y_low + y_high) / 2)):
+                    Rectangle(cable_centre[0], y_high - y_low)
                 with Locations(lower_link_slot):
                     SlotOverall(lower_link_slot_length, m3_hole_dia, rotation=90)
         extrude(amount=-back_z + flange_top, mode=Mode.SUBTRACT)
 
-        # Strip screws. One printed layer closes each nut pocket, so it bridges
+        # Mount screws. One printed layer closes each head's pocket, so it bridges
         # without supports; the screw breaks through it.
-        with BuildSketch(back), Locations(*strip_holes(strip_y)):
-            RegularPolygon(m4_nut_width / 2 / cos(radians(30)), 6)
-        extrude(amount=m4_pocket_depth, mode=Mode.SUBTRACT)
-        above = back.offset(m4_pocket_depth + bridge_layer)
-        with BuildSketch(above), Locations(*strip_holes(strip_y)):
+        with BuildSketch(back), Locations(*mount_holes(strip_y)):
+            Circle(m4_head_dia / 2)
+        extrude(amount=m4_head_depth, mode=Mode.SUBTRACT)
+        above = back.offset(m4_head_depth + bridge_layer)
+        with BuildSketch(above), Locations(*mount_holes(strip_y)):
             Circle(m4_hole_dia / 2)
-        extrude(amount=strip_z - back_z, mode=Mode.SUBTRACT)
+        extrude(amount=mount_z - back_z, mode=Mode.SUBTRACT)
 
         # Seam screws
         with Locations(*[(x, flange_y, flange_screw_z) for x in flange_screw_xs]):
@@ -276,6 +305,37 @@ def make_plate(upper: bool) -> Part:
                 mode=Mode.SUBTRACT,
             )
     return bp.part
+
+
+def make_bar() -> Part:
+    """Bar between the plates' mounts and a strip, as printed: back down, with the
+    left-hand mount screw at X=0. No supports needed.
+    """
+    mounts = [(0.0, 0.0), (fan_hole_spacing, 0.0)]
+    strips = [(x - pump_shift, y) for x, y in mounts]
+    with BuildPart() as bp:
+        with BuildSketch(), Locations(((strips[0][0] + mounts[1][0]) / 2, 0)):
+            SlotOverall(mounts[1][0] - strips[0][0] + bar_width, bar_width)
+        extrude(amount=bar_thickness)
+        with BuildSketch(), Locations(*mounts):
+            Circle(m4_hole_dia / 2)
+        extrude(amount=bar_thickness, mode=Mode.SUBTRACT)
+        with BuildSketch(Plane.XY.offset(bar_thickness)), Locations(*mounts):
+            RegularPolygon(m4_nut_width / 2 / cos(radians(30)), 6)
+        extrude(amount=-bar_nut_depth, mode=Mode.SUBTRACT)
+        # As in the plates, one layer closes each pocket at the back
+        with BuildSketch(), Locations(*strips):
+            RegularPolygon(m4_nut_width / 2 / cos(radians(30)), 6)
+        extrude(amount=bar_pocket_depth, mode=Mode.SUBTRACT)
+        above = Plane.XY.offset(bar_pocket_depth + bridge_layer)
+        with BuildSketch(above), Locations(*strips):
+            Circle(m4_hole_dia / 2)
+        extrude(amount=bar_thickness, mode=Mode.SUBTRACT)
+    return bp.part
+
+
+def place_bar(bar: Part, y: float) -> Part:
+    return bar.translate((*mount_holes(y)[0], mount_z))
 
 
 def make_link() -> Part:
@@ -385,14 +445,18 @@ def place_radiator_parts() -> dict[str, Part]:
 
 
 def make_tray() -> Part:
-    """The edge of the motherboard tray, with its rivet holes and folded edge."""
+    """The edge of the motherboard tray, with its folded edge and screw heads."""
     low = (Align.MAX, Align.MIN, Align.MIN)
     with BuildPart() as bp:
-        Box(40.0, opening_height, tray_sheet, align=low)
+        Box(150.0, opening_height, tray_sheet, align=low)
         with Locations((tray_sheet, 0, 0)):
             Box(tray_sheet, opening_height, edge_height, align=low)
-        with Locations(*[(rivet_x, y, 0) for y in rivet_ys]):
-            Cylinder(1.5, 10.0, mode=Mode.SUBTRACT)
+        # The heads of the screws that hold the bracket
+        dia, height = tray_screw_head
+        with Locations(*[(rivet_x, y, tray_sheet) for y in rivet_ys]):
+            Cylinder(
+                dia / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            )
     return bp.part
 
 
@@ -448,13 +512,26 @@ def check_fasteners() -> None:
         raise ValueError("tray insert holes are too shallow")
     if rivet_x - tongue_left - insert_hole_dia / 2 < insert_min_wall:
         raise ValueError("tray insert walls are too thin")
-    clamped = strip_z - back_z - m4_pocket_depth + strip_thickness
-    tip = m4_length - clamped - m4_nut_height
-    print(f"Strip screws: {tip:.1f} mm past the nut")
-    if tip < 0 or clamped + m4_pocket_depth - strip_thickness < 0:
-        raise ValueError("strip screws are too short")
-    if clamped + m4_nut_height + tip > strip_z - back_z + strip_thickness:
-        raise ValueError("strip screws stick out at the back")
+    # Plastic (and strip) between each screw's head and its nut, and the nut's pocket
+    joints = {
+        "mount": (
+            mount_z - back_z - m4_head_depth + bar_thickness - bar_nut_depth,
+            bar_nut_depth,
+            mount_screw_length,
+        ),
+        "strip": (
+            bar_thickness - bar_pocket_depth + strip_thickness,
+            bar_pocket_depth,
+            strip_screw_length,
+        ),
+    }
+    for name, (clamped, pocket, length) in joints.items():
+        tip = length - clamped - m4_nut_height
+        print(f"{name.title()} screws: {tip:.1f} mm past the nut")
+        if tip < 0:
+            raise ValueError(f"{name} screws are too short")
+        if length > clamped + pocket:
+            raise ValueError(f"{name} screws stick out past the nut's pocket")
 
 
 def check_radiator() -> None:
@@ -462,6 +539,10 @@ def check_radiator() -> None:
     print(f"Pump to radiator fans: {clearance:.1f} mm")
     if clearance < min_radiator_clearance:
         raise ValueError("the pump is too close to the radiator fans")
+    access = opening_width - radiator_depth - strip_holes(0)[1][0]
+    print(f"Strip screws to radiator fans: {access:.1f} mm")
+    if access < min_screw_access:
+        raise ValueError("the fans are in the way of the strip screws")
     reach = (link_slot_length - m3_hole_dia) / 2
     for y in frame_screw_ys:
         if min(abs(y - slot) for slot in link_slot_ys) > reach:
@@ -503,11 +584,11 @@ def main() -> None:
     check_fasteners()
     check_radiator()
     lower, upper, link = make_plate(False), make_plate(True), make_link()
-    lower_link = make_lower_link()
+    lower_link, bar = make_lower_link(), make_bar()
     tray, pump = make_tray(), make_pump()
     obstacles = {"tray": tray, "pump": pump}
-    # rivet holes + 2 nut pockets + the cable pass-through and link slots
-    validate("lower", lower, 2 + 2 + 1 + 1, {**obstacles, "upper plate": upper})
+    # rivet holes + 2 screw pockets + link slots; the cable pass-through is open
+    validate("lower", lower, 2 + 2 + 1, {**obstacles, "upper plate": upper})
     validate("upper", upper, 3 + 2 + 3, obstacles)
     # One link just above the seam, one at the top and one at the free lower corner
     link_ys = (frame_screw_ys[0], frame_screw_ys[-1])
@@ -515,8 +596,15 @@ def main() -> None:
     links.append(place_lower_link(lower_link))
     validate("link", link, 0)
     validate("lower_link", lower_link, 0)
+    validate("bar", bar, 4)
+    bars = [place_bar(bar, y) for y in strip_ys]
     radiator_parts = place_radiator_parts()
     plates = {"lower plate": lower, "upper plate": upper}
+    plates |= {"lower bar": bars[0], "upper bar": bars[1]}
+    for name in ("lower bar", "upper bar"):
+        for other in ("tray", "pump", "lower plate", "upper plate"):
+            if overlap_volume(plates[name], {**obstacles, **plates}[other]) > 0.01:
+                raise ValueError(f"{name}: runs into the {other}")
     for name, part in [*plates.items(), ("pump", pump)]:
         for other, obstacle in radiator_parts.items():
             if overlap_volume(part, obstacle) > 0.01:
@@ -529,7 +617,7 @@ def main() -> None:
 
     parts = {"lower": lower, "upper": upper}
     parts |= {f"{n}_template": template(p) for n, p in parts.items()}
-    parts |= {"link": link, "lower_link": lower_link}
+    parts |= {"link": link, "lower_link": lower_link, "bar": bar}
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for name, part in parts.items():
@@ -541,14 +629,16 @@ def main() -> None:
         parts["lower"],
         parts["upper"],
         *links,
+        *bars,
         tray,
         pump,
         *radiator_parts.values(),
         names=[
-            "lower", "upper", "middle link", "upper link", "lower link", "tray", "pump",
+            "lower", "upper", "middle link", "upper link", "lower link",
+            "lower bar", "upper bar", "tray", "pump",
             *radiator_parts,
         ],
-        alphas=[1.0] * 5 + [0.5, 0.3, 0.5, 0.5, 0.2, 0.2],
+        alphas=[1.0] * 7 + [0.5, 0.3, 0.5, 0.5, 0.2, 0.2],
     )
 
 
