@@ -178,10 +178,25 @@ cable_centre = (mount_x, 28.0)
 # Channel from there to the back of the tray, below the strip that fills that space
 cable_channel_y = (14.0, 32.0)
 
-# Slots for the links, on the flat edge beside the right-hand rib
+# Notch in the top edge, below the hole in the top of the case. The front panel's
+# cables pass through, and its controller board: 55 x 100 mm and 20 mm high with its
+# cables, end first.
+notch_x = (25.0, 110.0)
+notch_bottom = 336.0
+notch_radius = 5.0
+
+# Slots for the upper links, on the flat edge beside the right-hand rib, at the
+# lowest and highest frame screws beside the radiator
+link_ys = (frame_screw_ys[0], frame_screw_ys[-1])
 link_slot_x = 139.0
-link_slot_length = 40.0
-link_slot_ys = (222.0, 299.0, 378.0)   # one for each frame screw
+link_slot_travel = 3.0       # up and down
+m3_nut_width = 5.7           # across flats, 5.5 plus clearance
+m3_nut_corners = 6.4
+# Roofed channels in front of these slots hold the nuts, which go in at the top.
+# The roof leaves room for the tip of an M3 x 12 screw.
+nut_channel_height = 4.6
+nut_channel_wall = 1.6
+nut_channel_roof = 1.2
 
 # ---------------- LINKS TO THE RADIATOR BRACKET ----------------
 link_width = 16.0
@@ -192,6 +207,10 @@ link_slot_start = 12.0       # of the foot's slot, from the outside of the wall
 # The wall ends 1.5 mm before the radiator bracket's tall ribs
 link_wall = 28.5             # along the radiator plate
 link_wall_slot = (19.0, 27.0)   # from the outside of the foot
+# Groove for the frame screw's nut, in a thicker part of the wall
+link_nut_width = 5.6         # a snug fit
+link_nut_depth = 2.6
+link_nut_start = 17.0        # from the outside of the foot
 # Front panel to the insert bosses, which the wall rests on
 radiator_bracket_depth = plate_thickness + insert_boss_height
 
@@ -235,6 +254,14 @@ def make_plate(upper: bool) -> Part:
     if not upper:
         rim_y = cable_centre[1] + cable_size[1] / 2 + 4.0
         ribs.append(((left, rim_y), (right, rim_y)))
+    else:
+        half = rib_width / 2
+        (nx0, nx1), ny = notch_x, notch_bottom - half
+        ribs += [
+            ((left, ny), (right, ny)),
+            ((nx0 - half, ny), (nx0 - half, end_y)),
+            ((nx1 + half, ny), (nx1 + half, end_y)),
+        ]
 
     back = Plane.XY.offset(back_z)
     with BuildPart() as bp:
@@ -269,13 +296,39 @@ def make_plate(upper: bool) -> Part:
             Rectangle(plate_right - front_left, flange_thickness)
         extrude(amount=flange_top - back_z)
 
-        # Tray inserts, link slots and cable pass-through
+        if upper:
+            # Nut channels, open at the top
+            low = link_slot_travel + m3_nut_corners / 2
+            width = m3_nut_width + 2 * nut_channel_wall
+            length = 2 * low + nut_channel_wall
+            front = (Align.CENTER, Align.MIN, Align.MIN)
+            with Locations(
+                *[(link_slot_x, y - low - nut_channel_wall, panel_top) for y in link_ys]
+            ):
+                Box(width, length, nut_channel_height + nut_channel_roof, align=front)
+            with Locations(*[(link_slot_x, y - low, panel_top) for y in link_ys]):
+                Box(
+                    m3_nut_width,
+                    length,
+                    nut_channel_height,
+                    align=front,
+                    mode=Mode.SUBTRACT,
+                )
+            slot_length = 2 * link_slot_travel + m3_hole_dia
+            with BuildSketch(back), Locations(*[(link_slot_x, y) for y in link_ys]):
+                SlotOverall(slot_length, m3_hole_dia, rotation=90)
+            extrude(amount=panel_thickness, mode=Mode.SUBTRACT)
+
+        # Tray inserts, notch and cable pass-through
         with BuildSketch(back):
             with Locations(*rivets):
                 Circle(insert_hole_dia / 2)
             if upper:
-                with Locations(*[(link_slot_x, y) for y in link_slot_ys]):
-                    SlotOverall(link_slot_length, m3_hole_dia, rotation=90)
+                # Twice as high as needed, to leave the top open
+                with Locations((sum(notch_x) / 2, y1)):
+                    RectangleRounded(
+                        notch_x[1] - notch_x[0], 2 * (y1 - notch_bottom), notch_radius
+                    )
             else:
                 with Locations(cable_centre):
                     RectangleRounded(*cable_size, 6.0)
@@ -357,6 +410,17 @@ def make_link() -> Part:
             corner = sk.vertices().sort_by_distance((t, t))[0]
             fillet(corner, radius=1.0)
         extrude(amount=link_width)
+        low = (Align.MIN, Align.MIN, Align.MIN)
+        with Locations((t, link_nut_start, 0)):
+            Box(link_nut_depth, link_wall - link_nut_start, link_width, align=low)
+        with Locations((t, link_nut_start, (link_width - link_nut_width) / 2)):
+            Box(
+                link_nut_depth,
+                link_wall - link_nut_start,
+                link_nut_width,
+                align=low,
+                mode=Mode.SUBTRACT,
+            )
         # XZ faces -Y and YZ faces +X; both sketches have Z up
         foot = link_foot - 4.0 - link_slot_start
         foot_slot = (link_slot_start + foot / 2, link_width / 2)
@@ -543,10 +607,6 @@ def check_radiator() -> None:
     print(f"Strip screws to radiator fans: {access:.1f} mm")
     if access < min_screw_access:
         raise ValueError("the fans are in the way of the strip screws")
-    reach = (link_slot_length - m3_hole_dia) / 2
-    for y in frame_screw_ys:
-        if min(abs(y - slot) for slot in link_slot_ys) > reach:
-            raise ValueError(f"no link slot at the frame screw at Y={y:.0f}")
     foot_reach = opening_width - radiator_bracket_depth - link_slot_x
     if not (
         link_slot_start + link_slot_width / 2
@@ -589,9 +649,8 @@ def main() -> None:
     obstacles = {"tray": tray, "pump": pump}
     # rivet holes + 2 screw pockets + link slots; the cable pass-through is open
     validate("lower", lower, 2 + 2 + 1, {**obstacles, "upper plate": upper})
-    validate("upper", upper, 3 + 2 + 3, obstacles)
+    validate("upper", upper, 3 + 2 + 2, obstacles)
     # One link just above the seam, one at the top and one at the free lower corner
-    link_ys = (frame_screw_ys[0], frame_screw_ys[-1])
     links = [place_link(link, y, frame_screw_z > 0) for y in link_ys]
     links.append(place_lower_link(lower_link))
     validate("link", link, 0)

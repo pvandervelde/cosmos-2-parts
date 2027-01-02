@@ -48,11 +48,10 @@ pump_centre = np.array(      # ASSUMED height
 )
 
 wall_x = b.opening_width - b.radiator_bracket_depth
-link_ys = (b.frame_screw_ys[0], b.frame_screw_ys[-1])
 # Where the links are clamped: to the pump plate (x, y, z) and to frame screws (y, z)
-plugs = [(b.link_slot_x, y, b.back_z - joint_gap / 2) for y in link_ys]
+plugs = [(b.link_slot_x, y, b.back_z - joint_gap / 2) for y in b.link_ys]
 plugs.append((*b.lower_link_slot, b.panel_top + joint_gap / 2))
-frame_screws = [(y, b.frame_screw_z) for y in link_ys]
+frame_screws = [(y, b.frame_screw_z) for y in b.link_ys]
 frame_screws.append((b.lower_screw_y, b.lower_screw_z))
 mounts = [p for y in b.strip_ys for p in b.mount_holes(y)]
 strip_screws = [p for y in b.strip_ys for p in b.strip_holes(y)]
@@ -101,7 +100,7 @@ def make_body(links: bool) -> Part:
         link = b.make_link()
         links = [
             Pos(0, 0, -joint_gap) * b.place_link(link, y, b.frame_screw_z > 0)
-            for y in link_ys
+            for y in b.link_ys
         ]
         links.append(Pos(0, 0, joint_gap) * b.place_lower_link(b.make_lower_link()))
         for placed, plug in zip(links, plugs):
